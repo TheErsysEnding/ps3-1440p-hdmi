@@ -95,10 +95,16 @@ Staging, safest first — do **not** skip straight to the patch:
 - **P1 (no-op write):** poke `0x223C80` back with its **current** bytes `7CBD2B78` (identical). If accepted and the console stays up, lv1 code is writable in RAM.
 - **P2 (the +640 patch):** only with the **TEE Vanced 1440p app running** (its framebuffer is 2560 wide, pitch 10240 — the XMB's is not, so don't test on the XMB). Apply `3BA50280`, watch the Elgato: if the black L-borders fill and the picture becomes full-width 2560, `0x600820` **is** the read width and real 1440p scanout works. Revert or reboot before using normal 1080p (the patch would make 1080p 2560-wide too).
 
-**Route A caveats (why it may silently fail, and why B is cleaner):**
-- **I-cache:** self-modified lv1 code may keep running the old instruction until the I-cache line is invalidated. webMAN cannot issue `icbi`, so the patch may not take (best case) or take unpredictably. This alone can make P2 a no-op.
-- **Reachability:** if the running lv1 executes code from a protected/cached copy rather than this RAM image, the poke won't take (like earlier "no-effect" pokes). P0/P1 test this.
-- **Crash:** any wrong byte in lv1 code = hard-off. RAM-only, so a power cycle recovers — but it is a real crash each time.
+**P0 + P1 result (2026-12-16, on the console):**
+- **P0 passed:** `peek.lv1?223C70` returned bytes **identical** to `LV1-FW4.93.bin` for all 16 words. So webMAN reaches lv1 **code** (not just data tables), and the running lv1 **is** this image (no protected copy). Reachability is confirmed.
+- **P1 accepted:** `poke.lv1?223C80=7CBD2B78` (no-op) → HTTP 200, readback correct, no crash, function intact. But a no-op write **does not prove** the write lands (same-value-in = same-value-out is indistinguishable from "ignored"). What we do know: webMAN definitely writes this low RAM region (dozens of effective timing/PLL data pokes at `0x13Exxx`/`0x13F4xx`), and the code is in the same RAM — so very likely writable, not hard-proven.
+
+**Route A caveats (why it may still silently fail, and why B is cleaner):**
+- **I-cache (the real obstacle):** a RAM write does **not** invalidate the PPE instruction cache, and Cobra's lv1-poke is a data primitive — it does not `icbi` the patched line. `0x223C70` is the per-flip image-in writer, i.e. **hot code that stays in the I-cache**, so the CPU will very likely keep executing the old `or r29,r5,r5` and P2 would read as a **no-op even if the write landed and the register is correct**. A webMAN code patch of hot code is therefore unreliable by construction; this is the strongest reason the real fix is Route B.
+- **Reachability:** ruled out by P0 (running lv1 == dump).
+- **Crash:** the patched instruction is itself valid (`addi`), so no illegal-instruction fault; the main failure modes are display corruption (revert/reboot) or, if `0x600820` is not the width, unpredictable visuals — lower crash risk than the MMIO-EA peek, but still lv1 code.
+
+**So P2 is a cheap long-shot, not a clean test:** a *positive* result (borders fill → full-width 2560) proves everything at once (register = width, write lands, I-cache happened to miss). A *negative* result is ambiguous (I-cache vs wrong register), so it cannot disprove the approach. Given the I-cache analysis, the honest expectation is that the durable fix is **Route B** — a loaded payload that issues `icbi`/`isync` after writing — and P2 is worth one attempt only because the upside (instant confirmation) is large and the downside is a recoverable glitch.
 
 ### Route B — a loaded (not flashed) lv1/mamba payload (robust)
 
