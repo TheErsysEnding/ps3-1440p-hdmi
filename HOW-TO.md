@@ -122,6 +122,6 @@ Reboot the console. Everything above lives in RAM only. Without a reboot, write 
 ## Limits and warnings
 
 - The pixel clock of this slot is fixed at 148.351 MHz; the frame rate is 148.351 MHz / (h_total × v_total). The limit is the horizontal blanking (~240 px minimum), not the clock. Details in [PS3-1440P-FINDINGS.md, 1c](PS3-1440P-FINDINGS.md#1c-frame-rate-limit-at-1440p-measured-2026-12-16).
-- 50/60 Hz at 1440p would need about 195 / 235 MHz pixel clock, far above the slot's 148 MHz. That is not reachable through the timing table.
+- Higher rates need a higher pixel clock. The clock itself can be changed through lv1's PLL table, and the HDMI link carried 216 MHz on the console (2560×1440 @ 50 Hz with audio), but above ~154 MHz the picture content comes out tiled, and 296.7 MHz went black. Details, and the values to reset the shared 1080p clock entry: [PS3-1440P-FINDINGS.md, 1d](PS3-1440P-FINDINGS.md#1d-pixel-clock-pokeable-pll-table-and-console-measurements-2026-12-16).
 - During the scanout experiments (not the timing patch itself) the console froze twice (RSX freeze, emergency shutdown with 3 beeps). A reboot fixed it both times.
 - **Never flash lv1.** Only write to RAM, and only on a console you can afford to experiment with.

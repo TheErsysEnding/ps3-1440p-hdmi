@@ -1,6 +1,6 @@
 # PS3 → real 2560×1440 over HDMI — analysis and status
 
-**Summary:** A PS3 (Slim CECH-2504, 4.93 Evilnat D-PEX) outputs a real **2560×1440 HDMI signal** — clean from 24 to **~35 Hz** at the stock per-mode clock (see 1c). Two things were thought to be fixed and turned out not to be: (a) the pixel clock is **not** unfindable — it sits in a pokeable lv1 table, and the PLL can be pushed from 148 MHz to **297 MHz** with one byte (see **1d**), which is the 1440p60 / 4K30 clock; (b) the open question is now only whether the HDMI chip transmits it. **Still missing** for a full picture: the RSX reads only a 1920×1080 window from the framebuffer and resets it to 1920 every frame (section 2).
+**Summary:** A PS3 (Slim CECH-2504, 4.93 Evilnat D-PEX) outputs a real **2560×1440 HDMI signal**, clean from 24 to **~35 Hz** at the stock pixel clock (see 1c). The pixel clock itself turned out to be changeable: it sits in a pokeable lv1 PLL table (see **1d**). On the console the HDMI link carried **216 MHz** (2560×1440 @ 50 Hz with audio), but above ~154 MHz the picture content comes out tiled, and 296.7 MHz went black. **Still missing** for a full picture: the RSX reads only a 1920×1080 window from the framebuffer and resets it to 1920 every frame (section 2), and the content readout breaks above ~154 MHz (1d).
 
 This document records everything that works, what was tested and ruled out, and where a shortcut might be.
 
@@ -110,7 +110,7 @@ All go into the **1080p60 slot** (`0x13EDC8` / `0x13F268`), like 1440p30 in 1a. 
 
 Procedure: set the PS3 to 720p, write the values, then switch to 1080p in the XMB (the pokes live in RAM only; a reboot restores everything). `0x13EDD0`, `0x13EDD8`, `0x13EDE0` and the description width/height are identical for all 1440p rates; only `0x13EDC8` (h_total), `0x13EDE8`/`0x13EDF0` (HSync position) and `0x13F268` (refresh) change. Ready-to-use URLs and a script: [HOW-TO.md](HOW-TO.md#other-frame-rates-33-and-35-hz).
 
-### 1d. The pixel clock IS in a pokeable table — the 154 MHz "wall" is a table limit, not hardware (2026-12-16)
+### 1d. Pixel clock: pokeable PLL table and console measurements (2026-12-16)
 
 A deeper dump analysis (two independent passes, then re-verified byte-for-byte against `LV1-FW4.93.bin`) overturns the earlier assumption that the clock is unfindable and fixed. **There is a per-mode PLL coefficient table in lv1, in the clear, at the same pokeable offsets as the timing table**, right after the description table:
 
@@ -140,28 +140,56 @@ Decoded table A (the stock clocks, all verified):
 
 So **297 MHz is one byte away** — the "154 MHz is the most the PS3 makes" ceiling was the *table's* highest entry, not the PLL's limit. 296.7 MHz is the standard clock for both **1440p60** and **4K30**.
 
-**The real wall now — untested:** whether the RSX TMDS output plus the Panasonic MN8647091 HDMI transmitter will actually lock and transmit ~297 MHz. The chip has no public datasheet; by class analogy to the SiI9134 / AD9389B its usable pixel-clock limit is ~165 MHz (→ it would refuse 297 and the screen stays black). But the PS3 is HDMI 1.3 (spec cap 340 MHz), and only a console test settles it. This is the single highest-leverage experiment left.
+**Console tests** (Elgato HD60 S+, all RAM, console reset to stock after each). The 8 coefficient bytes were written over the 148.35 MHz entry at `0x13F410` (A) / `0x13F488` (B):
 
-**Feasibility, updated:**
-
-| Target | clock needed | PLL can make it | HDMI chip | Verdict |
+| Clock | PLL bytes A / B | Raster | HDMI signal | Picture content |
 |---|---|---|---|---|
-| 1440p60 | 296.7 (std) / ~241 (RB) | **yes** — P=1, verified | unknown (~165 inferred) | **testable** |
-| 4K30 | 296.7 (std) / ~262 (RB) | **yes** — P=1 | unknown | **testable** (+ scanout) |
-| 4K60 | ~533–594 | yes — P=0 = 593.4 | no — over HDMI 1.3's 340 MHz | **excluded** at the output |
+| 148.35 MHz | stock, P=2 | 3300×1500 … 2800×1500 | locks | **clean**, 1440p up to 35 Hz |
+| 171.0 MHz | `0008021306020000` / `001803130C020000` (VCO 684, P=2) | 2880×1500 (39.6 Hz) | 2560×1440 + audio | **tiled** |
+| 216.0 MHz | `000E041007010000` / `001C04100E010000` (VCO 432, P=1) | 2880×1500 | Elgato reports **2560×1440 @ 50.000 fps** + audio | **tiled** |
+| 296.7 MHz | stock coefficients, only P 2→1 (VCO 593) | 3300×1500 | brief flicker, then **black** | — |
 
-Two caveats for real 4K: the **scanout 1920×1080 image-in blocker** (section 2) is independent of the clock — even a 4K30 or 1440p60 signal would still show a centred 1080p image until that payload is done; and 4K60's clock exceeds the HDMI 1.3 link spec regardless.
+171 and 216 MHz reuse the VCOs of the stock 85.5 and 108 MHz entries (684 and 432 MHz), which are known to lock; only P differs from those entries.
 
-**The experiment (RAM-only, reversible, 30-second XMB fallback).** Take the working 1440p30 mode (raster 3300×1500, section 1a) and halve `P` on both tables, then keep the 59.94 descriptor refresh so the announced rate matches the real output:
+**Certain (measured):**
+1. The table is live: editing it changes the HDMI pixel clock (216 MHz → the Elgato measures exactly 50.000 Hz on a 2880×1500 raster).
+2. The HDMI chain carries **at least 216 MHz** — a clean 2560×1440 @ 50 Hz signal with audio. The earlier ~165 MHz estimate for the Panasonic MN8647091 (by analogy to other chips) was wrong.
+3. At 296.7 MHz the signal goes black. The ceiling of this chain lies between 216 and 297 MHz. (Measured with one capture card; it might also be the sink rejecting the unusual 3300×1500 @ 59.94 timing.)
+4. Clean picture content only at 148 MHz. At 171 and 216 MHz it is tiled.
+5. The tiling does not come from P (171 MHz at P=2 tiles like 216 MHz at P=1), and not from the buffer size (1440p30 ran clean with the same XMB buffer).
+
+| ![216 MHz: 2560×1440 @ 50 Hz signal, content tiled](images/tiled-216mhz.png) | ![171 MHz: content tiled](images/tiled-171mhz.png) |
+|---|---|
+| Figure 3 – 216 MHz, Elgato reports 2560×1440 @ 50.000 Hz | Figure 4 – 171 MHz |
+
+**Not proven — what the tiling looks like, and what it may be:**
+- The broken content sits inside the same centered 1920×1080 window as the clean 148 MHz case. Window and centering are unchanged; only the readout inside the window breaks.
+- It repeats horizontally about every 256 real pixels (≈ 1 KB at 32 bits per pixel) and shows fine line striping. That is the typical look of a display FIFO underrun: the display drains pixels faster than its FIFO is refilled and re-emits stale contents.
+- Raw memory bandwidth is not the limit: 2560 px of 32-bit scanout at 216 MHz needs about 0.86 GB/s, a few percent of the RSX's ~20.8 GB/s GDDR3. More likely the FIFO **arbitration** (burst size, low watermark) is still set for the stock clock. On NV4x it has to be computed from the pixel clock; nouveau recomputes it for every mode (`dispnv04/arb.c`, `nouveau_calc_arb`). Not confirmed: a quick scan found no per-mode FIFO table next to the clock table, and no obvious VGA-CRTC FIFO register writes (CR1B / CR20 / CR47) in clear lv1 code. It may be computed in the encrypted mode-set helpers, or the RSX may use its own registers for it.
+- The PS3 session's reading is that the same scanout pipeline also limits the width to 1920. Against a single shared mechanism: at 148 MHz the 1920 limit is present while the content is clean. So these are probably two separate settings; fixing one would not fix the other.
+- The 1c result "2720×1500 at 148 MHz: signal locks, pixels unclean" has the same signature (link fine, content broken). The ~35 Hz limit may therefore be the same FIFO starvation (less refill time per line) rather than a limit of the sink.
+
+**Important when reproducing:** the 148.35 MHz entry also drives normal 1080p59.94. If you change it and neither write it back nor reboot, regular 1080p also runs at the wrong clock. Original values:
 
 ```
-# turn the existing 1440p30 slot into 1440p60 (296.7 MHz) — TEST, chip limit unknown
-http://<PS3-IP>/poke.lv1?13F415=01        # table A, 148.35 entry: P 2 -> 1
-http://<PS3-IP>/poke.lv1?13F48D=01        # table B, 148.35 entry: P 2 -> 1
-http://<PS3-IP>/poke.lv1?13F268=426FC28F  # descriptor refresh back to 59.94
+http://<PS3-IP>/poke.lv1?13F410=00320D1407020000   # table A, 148.35 MHz entry
+http://<PS3-IP>/poke.lv1?13F488=003207140D020000   # table B, 148.35 MHz entry
 ```
 
-Both tables are poked because which one feeds the active head is not yet confirmed. Then switch 720p → 1080p as usual. If the Elgato locks at 2560×1440 @ 59.94, the chip passes ~297 MHz and 1440p60 / 4K30 timings become real (scanout caveat aside). A black screen means the ~165 MHz chip wall is confirmed; the 30-second fallback restores 720p. Watch for an RSX freeze — a reboot restores everything. (This supersedes section 1d's earlier "~154 MHz is the wall, 4K doubly excluded" conclusion: the PLL side is not the wall; the chip is, and it is now empirically testable.)
+**Feasibility, measured:**
+
+| Target | Clock | PLL | HDMI link | Clean content | Status |
+|---|---|---|---|---|---|
+| 1440p30–35 | 148.35 | stock | yes | yes | **works** ([HOW-TO](HOW-TO.md)) |
+| 1440p50 | 216 | yes | **yes, measured** | no — tiled | blocked by the content readout |
+| 1440p60, CVT-RB (2720×1481) | 241.5 | candidate, VCO 483 | untested (between 216 ✓ and 297 ✗) | probably tiled | untested |
+| 1440p60 / 4K30, standard timing | 296.7 | yes | **no — black** | — | not on this chain |
+| 4K60 | ~594 | yes (P=0) | no (above HDMI 1.3's 340 MHz) | — | excluded |
+
+**Next steps:**
+1. The 1920 image-in width (section 2) still gates any real 1440p picture, at any clock.
+2. For rates above ~35 Hz, the cause of the tiling has to be found and set for the new clock; the FIFO arbitration is the leading hypothesis.
+3. Optional probe of the link ceiling with the standard 1440p60 timing (CVT-RB, 2720×1481 @ 241.5 MHz). Untested coefficients: A `0017030706010000` (N1 = 23, M1 = 3, N2 = 7, M2 = 6, P = 1), B `0017060703010000`; VCO 483 MHz, inside the 432–684 MHz range the stock entries already lock at; refresh float `426FCD5D` (59.95 Hz); timing words from the generator in 1c.
 
 ---
 
@@ -224,6 +252,7 @@ An **lv1/kernel payload** that finds the RSX register base at runtime, hooks int
 3. **Is `0x600820` really the image-in width, and where is the height?** (M1: only read the register and compare with 1920/1080.)
 4. **Debug test kit (DECH):** Is the display segment readable there / the path more open? Its lv1 is a different build (different addresses), but the hardware logic is identical.
 5. **Does the CFW lv1 poke reach MMIO EAs at all**, or only mapped RAM?
+6. **Why does the content tile above ~154 MHz** (1d)? If it is the display FIFO arbitration, where does lv1 set it, and can it be set for 216 MHz?
 
 ---
 
