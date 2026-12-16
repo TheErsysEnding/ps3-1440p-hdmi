@@ -158,3 +158,12 @@ Route B runs code in **lv1/HV context**, loaded at runtime, **never flashed**, g
 **M3 — switch + package.** Gate on the existing marker file `/dev_hdd0/tmp/TEE_Vanced/1440p`; keep the original `0x223C80` word and restore it + `icbi` on unload; develop only on the test PS3; RAM-only, reboot is the reset, never flash.
 
 **Expected payoff if it works:** lv1/the payload writes 2560 into the (I-cache-coherent) scanout width each flip → the RSX reads the full 2560 → the clipped 4th language column (§2b) appears → real full 2560×1440 at 29.97 Hz. The content-tiling limit (§1d) only matters above ~35 Hz, so 1440p30 is the clean target.
+
+### 13a. Gating result (2026-12-16): mechanism confirmed, toolchain not ready
+
+Checked against the real CFW and the local disk:
+- **Mechanism:** the coherent HV-exec path is the **Cobra/Mamba payload itself** (boot-time lv1 patching, applied with a cache flush) — i.e. the "chained payload / boot lv1-patch table" candidate. A syscall-8 "install lv1 hook" could not be confirmed (the CFW is a binary PUP, not unpacked). webMAN lv1-poke stays data-only (P2 proved it).
+- **Toolchain: not ready.** No working `ppu-gcc`; the Cell SDK VM builds only PPU apps, not HV; the ps3dev installs target lv2 userland, not lv1/HV bare-metal. No Mamba/Cobra source locally — only the binary `PS3UPDAT.PUP`.
+- **So Route B is a real, not-yet-startable build project.** Three prerequisites, none derivable from the dumps: **(a)** Mamba source (open source, from GitHub); **(b)** a verified bare-metal PPC64 HV toolchain; **(c)** the exact payload-load mechanism for this Evilnat/Cobra 8.5. M1 (the read-only HV payload) presupposes all three.
+
+The payload *logic* (§13) is complete and grounded; the gap is purely the HV build/load environment. This is the decision point: take on the HV-payload build project, or stop at the current documented result (working 1440p30 signal, the clock lever, and the scanout mapped to one register with the fix fully specified).
