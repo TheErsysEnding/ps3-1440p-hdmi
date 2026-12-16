@@ -10,6 +10,7 @@
 
 | File | Contents |
 |---|---|
+| [MEASUREMENTS.md](MEASUREMENTS.md) | **Plain-language walkthrough:** what works, every measurement, everything we tried, and where the wall is |
 | [HOW-TO.md](HOW-TO.md) | **Step-by-step guide:** what you need, the webMAN commands for 30, 33 and 35 Hz with the picture centered, the 1440p app test |
 | [PS3-1440P-FINDINGS.md](PS3-1440P-FINDINGS.md) | What works, what was tested and ruled out, analysis of the display chain, open questions |
 | [LV1-1440P-PAYLOAD-PLAN.md](LV1-1440P-PAYLOAD-PLAN.md) | Plan for an lv1/kernel payload that sets the read size to 2560×1440 every frame (milestones M1–M5) |
@@ -22,3 +23,12 @@ The flash, RAM and lv1 dumps, `dev_flash*`, `eid_root_key` and `metldr` stay loc
 ## Caution
 
 All patches are RAM only. During the experiments the console froze completely twice (RSX freeze, emergency shutdown with 3 beeps); a reboot restored everything both times. **Never flash lv1.**
+
+## Links & support
+
+- **All my projects:** https://linktr.ee/theersyending
+- **Support the server** for my upcoming game project: https://bero-host.de/spenden/x8atfjdyolqr
+
+### Thanks
+
+- **MrRenicon** — for the first donation. 🙏
