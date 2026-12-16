@@ -206,6 +206,21 @@ The RSX display unit reads only **1920×1080** from the (2560-wide) framebuffer 
 
 **lv1 resets this read size to 1920 on EVERY flip.** That is why no RAM poke holds.
 
+### 2a. The write path is in the clear — but the value is not in a pokeable table (2026-12-16)
+
+Disassembly of the scanout write path (so we know why, unlike the clock, this has no quick poke):
+
+- The accessor **`0x223C70`** writes its 3rd argument to **`base + 0x600820 + head*0x2000`** (`ld r11,-28640(r2)` → `ld r9,0(r11)` = RSX MMIO base; `addis 0x60` + `addi 0x820`; `rlwinm …,13` = ×`0x2000` head stride; `stwx`). Clear code, confirmed.
+- Its only two callers are **`0x2220DC`** (head 1) and **`0x2222A4`** (head 0), both inside the mode-set register routine **`0x221D3C`**. That routine is `set_display_reg(ctx, reg_selector, value)` — a big switch on the selector — and it writes the **value it is given as an argument** (`r5` → `r30`) to `0x600820`.
+- `0x221D3C` has **no direct callers**: it is dispatched indirectly (function pointer) from the mode-set path, whose computing helpers are the **encrypted `0x377xxx` segment**. So the width **value (1920) is computed upstream in encrypted code** and handed in.
+
+**So the source width has no readable per-mode table** (the key difference from the pixel clock, which did — section 1d). Cross-checks:
+- The source width is **not** the description-table width: patching `0x13F274` to 2560 moved the *output raster* (it centered the picture) while the source stayed 1920 — the two come from different places.
+- The resolution table `0x89E690` has no effect (section 3).
+- There is **no `2560×1440` and no `1919×1079` anywhere** in lv1 (searched), so there is no hidden slot to borrow; `1920×1080` appears in several tables, but which one the encrypted helper turns into the `0x600820` value is not visible.
+
+**Consequence:** unlike the clock, the 1920 cannot be changed by editing a table. The only durable route is a **payload that writes `0x600820` itself every frame** (it reverts within ~33 ms, as the shadow-register test showed), and the honest first step is still **M1** of [LV1-1440P-PAYLOAD-PLAN.md](LV1-1440P-PAYLOAD-PLAN.md): a minimal payload that only *reads* `0x600800`–`0x600840` live, to confirm `0x600820` is the read width and find the value for 2560 — because `0x600820` being the width is still an inference, not hardware-confirmed. Open question #5 (does a webMAN lv1 poke even reach RSX MMIO EAs?) gates whether this could be a repeated poke instead of a kernel payload; the MMIO base pointer lv1 uses sits at lv1 `[r2-28640]`.
+
 ---
 
 ## 3. What was tested and ruled out (all live, RAM poke)
