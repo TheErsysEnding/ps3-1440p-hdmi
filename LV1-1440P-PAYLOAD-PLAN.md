@@ -271,3 +271,22 @@ The console session correctly flagged that `lv1_pokew` does no `dcbst`/`icbi`, s
 **M1 is self-validating and read-only:** if the injected reader runs and stashes a sane `0x600820` value, the whole bootstrap (write-through injection + vtable hijack + lv1-context execution + ABI forwarding) is proven at once. Garbage/hang → the write-through assumption or the live vtable/ABI is wrong → reboot clears it (RAM-only, runtime-loaded). This is the lowest-risk way to validate the mechanism before any patch.
 
 Source: https://7-cpu.com/cpu/Cell.html (PPE L1-D: write-through, no-write-allocate, 16-entry store queue).
+
+## 18. M1 concretized (2026-12-16): fixed hijack slot, no plugin needed
+
+The whole chain resolved and verified against both dumps — M1 is a **poke recipe**, no sprx/boot_plugins.
+
+**(a) Hijack target is a FIXED address.** The opcode-0x100 (MODE) handler's vtable call (`0x2108CC`) resolves (table global `*(0x352208)` → index 2 → object → vtable `0x35BC00`) to a method slot at **`0x35BC78`**, which is **static** (LV1 == RAM == `0x32B758`, part of the lv1 image, not heap — verified). So **no runtime chain-walking**: poke the 8-byte slot `0x35BC78` to point at our OPD. Original value `0x32B758` (the method OPD; entry `0x2191DC`, env@+0x10 `0`). Verify it still reads `0x32B758` before poking.
+
+**(b) ABI — the dispatch does NOT set r2.** `0x2108b4-cc` loads `entry=*(OPD+0)`, `r11=*(OPD+0x10)`, `mtctr`, `bctr` — it never loads r2 from OPD+8, so the method runs on the **caller's r2** (= the lv1 TOC `0x35A038`) and uses r13 (non-volatile). Therefore the reader:
+- must **preserve r3–r8, r2, r13** (r2 stays `0x35A038` — this is why `base = *(*(r2-0x6FE0))` works inside the reader); **do not set r2** (an earlier reader set r2=method-TOC — that is a bug, remove it);
+- forwards by **replicating the dispatch**: `r11 = *(0x32B758+0x10) = 0`; `ctr = *(0x32B758) = 0x2191DC`; `bctr` — r3–r8 untouched. Simplest one-shot: first restore `0x35BC78 = 0x32B758`, then forward.
+
+**(c) No plugin / no runtime-load for M1 — it is webMAN pokes:**
+1. compile the ~92-byte reader for load address **`0x78100`** (cold, verified zero in LV1+RAM) and `poke.lv1` its bytes there;
+2. build our OPD at **`0x78080`**: `poke.lv1?78080=0000000000078100` (entry) and `poke.lv1?78090=0000000000000000` (env);
+3. redirect: `poke.lv1?35BC78=0000000000078080` (save the original `0x32B758` first);
+4. (a `sync` is implicit in the seconds-long gap) the user switches 720p→1080p → the reader runs once in lv1 context → stashes width/raster/vpll to **`0x5901CC`** (+marker `0xB1B1B1B1`), restores the slot, forwards;
+5. `peek.lv1?5901CC` → the three values.
+
+Write-through L1-D (§17a) makes the cold reader at `0x78100` I-fetch-coherent. The compiled blob is the reliable part; pokes deploy it — no sprx, no boot_plugins. (A loadable plugin is only for M2/M3 persistence.) Scratch verified unused: blob/OPD `0x78010`-run (7 KB of zeros), stash `0x5901CC`. Confirm live (peek) that they are still zero before use. Test only with the user physically at the console; RAM-only, reboot clears any failure.
