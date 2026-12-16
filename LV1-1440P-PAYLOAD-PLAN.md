@@ -211,3 +211,11 @@ After it runs once (trigger: a 720p→1080p switch), lv1's own per-flip writer i
 **Answer to "how does an lv2 plugin patch lv1 coherently":** it does **not** do it from lv2 — it installs this trampoline (a data write to `vtable+0x78`) so the `icbi` executes in lv1 context. The same mechanism works from pure webMAN pokes **or** from a loaded plugin; the plugin just builds the installer reliably and can resolve the live vtable address at runtime (far easier than from a static dump). If Cobra 8.5 exposes a "run function in lv1" primitive, that replaces the vtable hijack with a direct HV call — cleaner; the console session is checking.
 
 **Honest execution verdict.** Poke-only is now *mechanically* viable (hijack point + installer logic known), but executing it means hand-assembling the HV installer and poking it **blind** into cold RAM — one wrong opcode = hard crash, no debugger. The minimal **plugin** (toolchain being set up) implements the identical mechanism with compiled code, resolves the live vtable itself, and is **equally non-permanent** (removable HDD file, never flash). So the RE confirms the non-flash path is real; the reliable way to run it is the plugin, not blind hex. M1 (read `0x600820` to confirm the width) is the plugin's safe first action.
+
+### 15a. Deployment safety: test at runtime, never via boot_plugins first
+
+To avoid any boot-hang risk entirely, **load the plugin at runtime (webMAN plugin loader), NOT via `boot_plugins_kernel.txt`, while testing.** Then a crash is cleared by a plain reboot (the plugin does not auto-load) — the console boots normally: no boot-hang, no FTP race, no HDD removal, no `eid_root_key`.
+
+- An FTP "quick-restore on boot-hang" is **unreliable**: if the plugin hangs the boot before the network/FTP service starts, FTP is not reachable. Do not rely on it as the safety net.
+- Only add the plugin to `boot_plugins_kernel.txt` **after** it is proven stable across many runtime loads. Back up any existing boot_plugins file before editing it. A boot-hang then is recovered via **recovery/safe mode** (which does not load boot_plugins), not FTP.
+- Everything stays non-flash; the `eid_root_key` stays local and is never needed for this.
