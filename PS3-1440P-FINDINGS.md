@@ -30,7 +30,7 @@ The 1080p60 entry (index 11, `0x13EDC8`) was rewritten to **2560×1440 active, 3
 
 > The clock is **fixed** per mode, not calculated freely (confirmed: description refresh = 30.0 → measured 29.97 = 148.351 MHz / (3300·1500), not 30.00). Through this slot only rasters on **148.351 MHz** are reachable. The frame rate follows from the raster size: 148.351 MHz / (h_total·v_total). The measured limit is in 1c.
 
-The step-by-step procedure is in [HOW-TO.md](HOW-TO.md).
+In the standard procedure the width and height of the same description record are also set to 2560×1440 (`0x13F270=0000000100000A00`, `0x13F278=000005A000000000`), which centers the picture (section 2). The step-by-step procedure is in [HOW-TO.md](HOW-TO.md): PS3 to 720p, write the values, then switch to 1080p.
 
 ### 1b. App renders fully in 2560×1440
 
@@ -80,7 +80,35 @@ refresh = 148.351e6 / (ht * vt)           # real rate, for 0x13F268
 print(f"13F268={struct.pack('>f', refresh).hex().upper()}")
 ```
 
-The 35.32 Hz values are listed ready to use in [HOW-TO.md](HOW-TO.md#optional-35-hz-the-measured-maximum).
+#### Poke values for 33 and 35 Hz (webMAN `/poke.lv1?`, 1080p60 slot)
+
+All go into the **1080p60 slot** (`0x13EDC8` / `0x13F268`), like 1440p30 in 1a. The description width/height (`0x13F270` / `0x13F278`) is **2560×1440** for all of them. To go back to stock, write the "Original" column of the table in 1a.
+
+**33 Hz** — raster 3000×1500, real 32.97 Hz:
+```
+0x13EDC8=000009FF00000BB7
+0x13EDD0=00000A5700000A83
+0x13EDD8=0000059F000005DB
+0x13EDE0=000005A4000005A3
+0x13EDE8=000005A80491047B
+0x13EDF0=047B044F05A805A3
+0x13F268=42040000            (refresh 33.0)
+0x13F270=0000000100000A00    0x13F278=000005A000000000
+```
+
+**35 Hz** — raster 2800×1500, real 35.32 Hz:
+```
+0x13EDC8=000009FF00000AEF
+0x13EDD0=00000A5700000A83
+0x13EDD8=0000059F000005DB
+0x13EDE0=000005A4000005A3
+0x13EDE8=000005A804F504DF
+0x13EDF0=04DF04B305A805A3
+0x13F268=420D4963            (refresh 35.32)
+0x13F270=0000000100000A00    0x13F278=000005A000000000
+```
+
+Procedure: set the PS3 to 720p, write the values, then switch to 1080p in the XMB (the pokes live in RAM only; a reboot restores everything). `0x13EDD0`, `0x13EDD8`, `0x13EDE0` and the description width/height are identical for all 1440p rates; only `0x13EDC8` (h_total), `0x13EDE8`/`0x13EDF0` (HSync position) and `0x13F268` (refresh) change. Ready-to-use URLs and a script: [HOW-TO.md](HOW-TO.md#other-frame-rates-33-and-35-hz).
 
 ---
 
@@ -88,12 +116,12 @@ The 35.32 Hz values are listed ready to use in [HOW-TO.md](HOW-TO.md#optional-35
 
 The RSX display unit reads only **1920×1080** from the (2560-wide) framebuffer and places it **1:1** into the 2560×1440 raster → black borders. No scaling, just cropping.
 
-- **By default** the window sits in the **top-left** corner ([figure 1](images/default-top-left.png)).
-- With the description record's W/H (`0x13F274` / `0x13F278`) set to the output raster, it is **centered** ([figure 2](images/centered.png)). Confirmed by calculation: the visible window is exactly 1920×1080 at offset (320, 180) = ((2560−1920)/2, (1440−1080)/2).
+- **Stock** (only the timing patch, as at first) the window sits in the **top-left** corner ([figure 1](images/default-top-left.png)).
+- With the description record's W/H (`0x13F274` / `0x13F278`, written as `0x13F270`/`0x13F278`) set to the output raster 2560×1440, it is **centered** ([figure 2](images/centered.png)). This is now part of the standard procedure. Confirmed by calculation: the visible window is exactly 1920×1080 at offset (320, 180) = ((2560−1920)/2, (1440−1080)/2).
 
 | ![Default: top-left](images/default-top-left.png) | ![Centered](images/centered.png) |
 |---|---|
-| Figure 1 – default | Figure 2 – centered |
+| Figure 1 – timing patch only (stock position) | Figure 2 – with the description W/H (standard procedure) |
 
 **lv1 resets this read size to 1920 on EVERY flip.** That is why no RAM poke holds.
 
