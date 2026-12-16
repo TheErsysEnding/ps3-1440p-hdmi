@@ -100,7 +100,7 @@ All three were measured clean on the Elgato. One step further (2720×1500, 36.36
 
 The XMB and games keep rendering at 1920×1080. To test a real 2560×1440 framebuffer there is a test build of [TEE Vanced](https://github.com/TheErsysEnding/TEE-Vanced-PS3):
 
-1. Apply [`app/tee-vanced-1440p-test.patch`](app/tee-vanced-1440p-test.patch) to TEE Vanced at commit `68ea53b` (`git apply app/tee-vanced-1440p-test.patch`) and build it as usual.
+1. Apply [`app/tee-vanced-1440p-test.patch`](app/tee-vanced-1440p-test.patch) to TEE Vanced and build it as usual. It touches only `libs/simple-lib-app/src/gfx.c`, which is **byte-identical across v4.0.0–v4.0.3**, so the patch applies cleanly to any of those tags (verified with `git apply --check` on v4.0.3) — check out the release you run, `git apply app/tee-vanced-1440p-test.patch`, build on the Cell SDK toolchain.
 2. Create an empty file **`/dev_hdd0/tmp/TEE_Vanced/1440p`** on the console (for example over FTP). That file is the switch: when it exists and the console is in 1080p, the app uses 2560×1440 display buffers (pitch 10240). Delete it to switch the test off.
 3. Start the app after steps 1–4. The log shows `[gfx] ready: 2560 x 1440, pitch=10240`.
 
