@@ -187,3 +187,27 @@ The goal is a hook that writes the scanout width (`0x600820`=2560) coherently, *
 **Feasibility verdict:** Route B is **feasible without flashing**, two ways. Path A is the more standard, more reliable route but needs a toolchain and a Cobra→Mamba swap; Path B needs no build but more RE and is the most delicate. Both honor RAM-only / never-flash. The **most non-permanent** way to test is the Path-B poke prototype (pure RAM, gone on reboot, no persistent file at all); package as a boot_plugins plugin only afterward, for convenience. Recommended next concrete step either way: still **M1 read** — confirm `0x600820` is the width — which Path A does cheaply in Mamba at boot, or Path B does once the trampoline runs.
 
 Sources: aldostools/Mamba, Ps3itaTeam/MAMBA, bucanero/ps3toolchain, ps3dev/ps3toolchain, Evilnat/Cobra-PS3, PSDevWiki (Boot Order, Hypervisor RE), webMAN-MOD wiki.
+
+## 15. The coherence mechanism, found (2026-12-16): vtable hijack → lv1-context installer
+
+This is what P2 was missing and what both paths need: a way to run a one-shot routine **in lv1/HV context** (where `icbi` works), reachable without flash.
+
+**Hijack point (found in the dump):** the lv1 `gpu_context_attribute` **opcode `0x100` (MODE)** handler makes a C++-style **vtable call** at `0x2108CC`:
+```
+2108b4: ld r11,0(r9)      ; vtable = *(object)
+2108bc: ld r9,120(r11)    ; method OPD = *(vtable+0x78)
+2108c4: ld r9,0(r9)       ; entry = *(OPD)
+2108c8: mtctr r9 ; 2108cc: bctr
+```
+The method slot at **`vtable+0x78`** is **data**. Overwriting it (a data poke — no I-cache hazard) redirects the call. It fires on every **mode-set** (resolution switch), and the redirected code runs **in lv1 context**, so it can `icbi`.
+
+**The installer (one-shot, runs in lv1 context):**
+1. patch the hot writer: store `0x3BA50280` to lv1 `0x223C80`;
+2. `li r3,0x223C80; dcbst 0,r3; sync; icbi 0,r3; isync` (Mamba's `clear_icache` — the exact routine the console session found in `aldostools/Mamba` lv2/src/patch.S);
+3. jump to the original method entry (saved from `vtable+0x78`) so the mode-set completes;
+4. optionally restore the slot so it runs once.
+After it runs once (trigger: a 720p→1080p switch), lv1's own per-flip writer is patched **and** I-cache-flushed → it writes value+640 = 2560 every flip → full-width 2560 scanout. This is exactly the coherent patch P2 could not achieve from lv2.
+
+**Answer to "how does an lv2 plugin patch lv1 coherently":** it does **not** do it from lv2 — it installs this trampoline (a data write to `vtable+0x78`) so the `icbi` executes in lv1 context. The same mechanism works from pure webMAN pokes **or** from a loaded plugin; the plugin just builds the installer reliably and can resolve the live vtable address at runtime (far easier than from a static dump). If Cobra 8.5 exposes a "run function in lv1" primitive, that replaces the vtable hijack with a direct HV call — cleaner; the console session is checking.
+
+**Honest execution verdict.** Poke-only is now *mechanically* viable (hijack point + installer logic known), but executing it means hand-assembling the HV installer and poking it **blind** into cold RAM — one wrong opcode = hard crash, no debugger. The minimal **plugin** (toolchain being set up) implements the identical mechanism with compiled code, resolves the live vtable itself, and is **equally non-permanent** (removable HDD file, never flash). So the RE confirms the non-flash path is real; the reliable way to run it is the plugin, not blind hex. M1 (read `0x600820` to confirm the width) is the plugin's safe first action.
