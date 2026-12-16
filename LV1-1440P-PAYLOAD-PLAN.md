@@ -234,3 +234,26 @@ If `0x5901CC` holds ~`0x077F`/`0x0780` (1919/1920) at 1080p and ~1920 while the 
 **Verify-points before trusting M1 (do not assume — P2's lesson):** (a) `sys_cfw_lv1_call` exact semantics (by-number vs address) — a quick source read; (b) whether Cobra's lv1-poke makes the injected reader bytes coherent enough to **fetch** (it must reach memory with `dcbst`/`sync`; the clock-table pokes taking effect suggests data writes do reach memory, but instruction fetch is stricter — if not, the reader must itself be installed by Mamba's lv1 module, path A); (c) resolve the **live** `vtable+0x78` address at runtime (easy on-console, hard from a static dump). M2 is the same mechanism with the installer (patch `0x223C80` + `clear_icache`) instead of the reader.
 
 **Build/test:** build as a minimal lv2 kernel plugin (ps3toolchain), **runtime-load** it (not boot_plugins) per §15a. Coexists with Cobra, never flash, reboot clears it.
+
+## 17. M1 concrete form (2026-12-16): minimal plugin spec
+
+Target of M1 (read-only): get the live value of RSX MMIO `0x28000600820` out to where we can read it, to confirm it is the scanout read width. All lv2→lv1 memory moves are Cobra's lv1-poke/peek; the MMIO **read itself must run in lv1 context** (webMAN's lv1-peek cannot reach MMIO — it crashed on that EA).
+
+**(a) Loading.** Build as a **minimal lv2 kernel plugin** (`.sprx`), the tiny subset only — do **not** pull in the Mamba code that hits the GCC ICE. For testing, **runtime-load** it (not `boot_plugins_kernel.txt`), per §15a: a crash clears on reboot. Add to boot_plugins only once stable.
+
+**(b) Entry / init.** On load, the plugin's init runs the install-and-read sequence once. Coexists with Cobra.
+
+**(c) The lv1-context read — mirror Mamba's own lv1-patch flow.** This is the crux and the honest uncertainty (P2's lesson: don't assume coherency). The plugin runs in **lv2**; it must get a short routine to run in **lv1 context** to read MMIO. **Use Mamba's proven mechanism, not a guess:** in the local `aldostools/Mamba` source, read how its `lv1/` module / `hvcall.S` installs an lv1 patch coherently (the exact `dcbst/sync/icbi/isync` flow and the context it runs in), and mirror it for this one read. Our fallback if Mamba's flow is Cobra-incompatible: the **§15 vtable hijack** (lv1-poke a compiled reader into cold lv1 RAM at e.g. `0x5901D0`, redirect `vtable+0x78` from `0x2108CC` to it, trigger a 720p→1080p mode-set so it runs in lv1 context). Either way the reader does:
+```
+base = *(*(r2 - 0x6FE0))            // = 0x28000000000
+stash[0] = *(u32*)(base + 0x600820) // candidate width (head0)
+stash[1] = *(u32*)(base + 0x680820) // FP raster (sanity)
+stash[2] = *(u32*)(base + 0x680508) // VPLL (sanity)
+```
+to a fixed lv1 RAM slot (e.g. `0x5901CC`), then returns/forwards normally.
+
+**Logging:** simplest — the reader stashes to `0x5901CC`; then `peek.lv1?5901CC` (webMAN) reads it, no file needed. Nicer — the lv2 plugin reads the stash (lv1-peek) and writes it to an HDD `dbg.txt` (like TEE Vanced), since lv2 can do file I/O (the lv1 reader cannot).
+
+**Confirm:** stash[0] ≈ `0x077F`/`0x0780` (1919/1920) at 1080p, and stays ≈1920 while the output raster (stash[1]) is 2560 → **`0x600820` is the read width**. Then M2 swaps the reader for the installer (patch `0x223C80` + `clear_icache`), same mechanism.
+
+**Honest verify-points (resolve in-source / on-console, do not assume):** (1) whether Cobra's lv1-poke makes injected code **I-fetch-coherent** (if not, the reader must be installed by Mamba's lv1-context flow, not raw pokes); (2) the **live** `vtable+0x78` address (resolve at runtime by walking the object chain from `0x2108CC`); (3) the vtable-method ABI (preserve r3–r8, forward to the saved original OPD) — compile the trampoline, don't hand-hex. A reading of 0 / garbage, or a hang, means (1) or (2) is wrong — reboot clears it (RAM-only, runtime-loaded).
