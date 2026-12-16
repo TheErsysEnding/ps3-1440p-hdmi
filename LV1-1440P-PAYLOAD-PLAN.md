@@ -219,3 +219,18 @@ To avoid any boot-hang risk entirely, **load the plugin at runtime (webMAN plugi
 - An FTP "quick-restore on boot-hang" is **unreliable**: if the plugin hangs the boot before the network/FTP service starts, FTP is not reachable. Do not rely on it as the safety net.
 - Only add the plugin to `boot_plugins_kernel.txt` **after** it is proven stable across many runtime loads. Back up any existing boot_plugins file before editing it. A boot-hang then is recovered via **recovery/safe mode** (which does not load boot_plugins), not FTP.
 - Everything stays non-flash; the `eid_root_key` stays local and is never needed for this.
+
+## 16. M1 finalized (2026-12-16): read 0x600820 in lv1 context
+
+Cobra 8.5 primitives (per the console session, from `aldostools/Mamba`, Cobra-API-shared): **`sys_cfw_lv1_call`** = syscall 10 `(a1..a7, num)` — almost certainly an lv1 **HV-call-by-number** (invokes an existing lv1 syscall), **not** a run-arbitrary-address call, so it cannot run our installer directly (verify the body in-source). Plus **lv1-poke** opcodes `0x7013–0x7019` (data writes to lv1 RAM — no `icbi`, as P2 showed). Mamba also has an **lv1/ module** (`hvcall.S`, `device.c`…) that runs in lv1 context — usable only if we swap Cobra→Mamba.
+
+So, coexistent with Cobra, the lv1-context execution comes from the **§15 vtable hijack**. **M1 (read-only, confirms the width):**
+1. lv1-poke a tiny **reader** routine into cold lv1 RAM (never-executed scratch): `base = *(*(r2-0x6FE0))`; `v = *(base+0x600820)`; store `v` to a fixed scratch slot (e.g. `0x5901CC`); also stash `*(base+0x680820)` (FP raster) and `*(base+0x680508)` (VPLL) as sanity; return to the original method.
+2. lv1-poke the `vtable+0x78` slot (from `0x2108CC`) to point at the reader.
+3. trigger one mode-set (720p→1080p) → the reader runs once **in lv1 context**.
+4. restore the vtable slot; `peek.lv1?5901CC` → the stashed value.
+If `0x5901CC` holds ~`0x077F`/`0x0780` (1919/1920) at 1080p and ~1920 while the raster is 2560, **`0x600820` is confirmed the read width** — the thing P2 could not prove. Read-only on the RSX; the only RAM changes are the cold reader + the vtable slot, both restored.
+
+**Verify-points before trusting M1 (do not assume — P2's lesson):** (a) `sys_cfw_lv1_call` exact semantics (by-number vs address) — a quick source read; (b) whether Cobra's lv1-poke makes the injected reader bytes coherent enough to **fetch** (it must reach memory with `dcbst`/`sync`; the clock-table pokes taking effect suggests data writes do reach memory, but instruction fetch is stricter — if not, the reader must itself be installed by Mamba's lv1 module, path A); (c) resolve the **live** `vtable+0x78` address at runtime (easy on-console, hard from a static dump). M2 is the same mechanism with the installer (patch `0x223C80` + `clear_icache`) instead of the reader.
+
+**Build/test:** build as a minimal lv2 kernel plugin (ps3toolchain), **runtime-load** it (not boot_plugins) per §15a. Coexists with Cobra, never flash, reboot clears it.
