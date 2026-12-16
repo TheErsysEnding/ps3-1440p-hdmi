@@ -257,3 +257,17 @@ to a fixed lv1 RAM slot (e.g. `0x5901CC`), then returns/forwards normally.
 **Confirm:** stash[0] ≈ `0x077F`/`0x0780` (1919/1920) at 1080p, and stays ≈1920 while the output raster (stash[1]) is 2560 → **`0x600820` is the read width**. Then M2 swaps the reader for the installer (patch `0x223C80` + `clear_icache`), same mechanism.
 
 **Honest verify-points (resolve in-source / on-console, do not assume):** (1) whether Cobra's lv1-poke makes injected code **I-fetch-coherent** (if not, the reader must be installed by Mamba's lv1-context flow, not raw pokes); (2) the **live** `vtable+0x78` address (resolve at runtime by walking the object chain from `0x2108CC`); (3) the vtable-method ABI (preserve r3–r8, forward to the saved original OPD) — compile the trampoline, don't hand-hex. A reading of 0 / garbage, or a hang, means (1) or (2) is wrong — reboot clears it (RAM-only, runtime-loaded).
+
+### 17a. Coherency resolved: PPE L1-D is write-through (2026-12-16)
+
+The console session correctly flagged that `lv1_pokew` does no `dcbst`/`icbi`, so (i) patching the **hot** writer `0x223C70` in place fails (stale I-cache line — the P2 no-op), and (ii) feared the **injected** installer in cold RAM might not be I-fetch-visible. Point (i) stands. Point (ii) is resolved by hardware:
+
+- **The Cell PPE L1 data cache is write-through, no-write-allocate** (7-cpu.com Cell spec; L2 is write-back). So an `lv1_pokew` store is **not** stuck in the D-cache — it write-throughs to L2 immediately. A **cold** injected routine (never executed → no stale I-cache line) is therefore I-fetch-coherent: I-fetch misses L1-I, reads L2, gets the poked bytes. The stale-D-cache hazard is a write-*back* problem and does not apply to the PPE L1-D.
+- Belt-and-suspenders: issue a `sync` after the injection pokes, and the trigger is a **user-initiated mode-set seconds later**, so the 16-entry store queue has long drained — no I-fetch/store race.
+- The `icbi` is still needed for the **hot-writer patch** (M2), and that is done **by the injected installer, from lv1 context** (Mamba's `clear_icache`), where `icbi` works — exactly point (i)'s fix, applied where it belongs.
+
+**So M1 does not need a ps2emu-stage1-style loader for the injection** — write-through covers it. The stage1/`icache.S` pattern is only a reference for the in-lv1 flush, which our installer already gets from Mamba's `clear_icache` for M2.
+
+**M1 is self-validating and read-only:** if the injected reader runs and stashes a sane `0x600820` value, the whole bootstrap (write-through injection + vtable hijack + lv1-context execution + ABI forwarding) is proven at once. Garbage/hang → the write-through assumption or the live vtable/ABI is wrong → reboot clears it (RAM-only, runtime-loaded). This is the lowest-risk way to validate the mechanism before any patch.
+
+Source: https://7-cpu.com/cpu/Cell.html (PPE L1-D: write-through, no-write-allocate, 16-entry store queue).
