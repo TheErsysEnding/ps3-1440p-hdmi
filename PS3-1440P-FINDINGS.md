@@ -58,6 +58,30 @@ Frame rate sweep on the same fixed 148.351 MHz slot clock, sink = Elgato HD60 S+
 
 **For video**, **30 Hz** stays the best choice because it divides 30 fps material evenly; 35 Hz is the measured maximum but divides no common frame rate. A monitor with variable refresh (FreeSync) might use the odd rates; the Elgato accepts them up to ~35 Hz.
 
+**How the sweep entries were built.** Every mode keeps the horizontal front porch 88 and sync 44 and the vertical front porch 4, sync 5 and total 1500 of the working 30 Hz mode; only h_total changes. The 14 words of a timing entry follow from these numbers. This generator reproduces the confirmed 30 Hz (3300) and 33 Hz (3000) entries byte for byte, and its 35 Hz (2800) entry matches the console's readback:
+
+```python
+import struct
+
+def build(ha, hfp, hs, ht, va, vfp, vs, vt, flags=0x11003111):
+    w2, w3 = ha + hfp - 1, ha + hfp + hs - 1
+    w6, w7, w8 = va + vfp, va + vfp - 1, va + vfp + vs - 1
+    half, mid = ht // 2, (w2 + w3) // 2
+    return [ha - 1, ht - 1, w2, w3, va - 1, vt - 1, w6, w7, w8,
+            ((mid - half) << 16) | (w2 - half),
+            ((w2 - half) << 16) | (w2 - half - hs),
+            (w8 << 16) | w7, 0, flags]
+
+ht, vt = 2800, 1500                       # 35.32 Hz
+entry = struct.pack(">14I", *build(2560, 88, 44, ht, 1440, 4, 5, vt))
+for i in range(6):                        # the 6 pokes from 0x13EDC8
+    print(f"{0x13EDC8 + 8 * i:X}={entry[8 * i:8 * i + 8].hex().upper()}")
+refresh = 148.351e6 / (ht * vt)           # real rate, for 0x13F268
+print(f"13F268={struct.pack('>f', refresh).hex().upper()}")
+```
+
+The 35.32 Hz values are listed ready to use in [HOW-TO.md](HOW-TO.md#optional-35-hz-the-measured-maximum).
+
 ---
 
 ## 2. The blocker: RSX image-in (scanout source) = 1920×1080

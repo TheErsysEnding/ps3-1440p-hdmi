@@ -73,6 +73,33 @@ In Video Output Settings, pick **HDMI → 1080p** again. The console sets the mo
 
 If the screen stays black, do nothing: after 30 seconds the XMB falls back to the previous resolution.
 
+If the output does not change, switch to 720p first and then to 1080p. The frame rate sweep was done that way: the console sat in 720p, the slot was patched, then 1080p was selected.
+
+## Optional: 35 Hz (the measured maximum)
+
+Same procedure as steps 2–4, but write these 7 values instead of the ones in step 3. Total raster **2800×1500** (horizontal blanking 240 px), real rate 148.351 MHz / (2800 × 1500) = **35.32 Hz**. Measured clean on the Elgato (2560×1440 @ 35.32 fps); one step further (2720×1500, 36.36 Hz) already gave noise.
+
+```
+http://<PS3-IP>/poke.lv1?13EDC8=000009FF00000AEF
+http://<PS3-IP>/poke.lv1?13EDD0=00000A5700000A83
+http://<PS3-IP>/poke.lv1?13EDD8=0000059F000005DB
+http://<PS3-IP>/poke.lv1?13EDE0=000005A4000005A3
+http://<PS3-IP>/poke.lv1?13EDE8=000005A804F504DF
+http://<PS3-IP>/poke.lv1?13EDF0=04DF04B305A805A3
+http://<PS3-IP>/poke.lv1?13F268=420D4963
+```
+
+```bash
+PS3=192.168.x.x   # your console's IP
+for p in 13EDC8=000009FF00000AEF 13EDD0=00000A5700000A83 13EDD8=0000059F000005DB \
+         13EDE0=000005A4000005A3 13EDE8=000005A804F504DF 13EDF0=04DF04B305A805A3 \
+         13F268=420D4963; do
+  curl -s "http://$PS3/poke.lv1?$p" > /dev/null
+done
+```
+
+Compared with 30 Hz, only h_total−1 (`0x13EDC8`, 2799), the packed words at `0x13EDE8`/`0x13EDF0` and the refresh change. The refresh is the real rate, 35.32 as a float (`420D4963`), because it must match the output. How these values are computed is in [PS3-1440P-FINDINGS.md, 1c](PS3-1440P-FINDINGS.md#1c-frame-rate-limit-at-1440p-measured-2026-12-16). For video, 30 Hz stays the better choice.
+
 ## Optional: center the picture
 
 By default the 1920×1080 picture sits in the **top-left** corner of the 1440p frame (figure 1). The description record of the same mode holds the output raster's width and height at `0x13F274` / `0x13F278` (stock `00000780` / `00000438` = 1920 / 1080). Setting them to the 1440p raster centers the picture at offset (320, 180) (figure 2):
@@ -108,7 +135,7 @@ Reboot the console. Everything above lives in RAM only.
 
 ## Limits and warnings
 
-- The pixel clock of this slot is fixed at 148.351 MHz; the frame rate is 148.351 MHz / (h_total × v_total). A frame rate sweep on the Elgato (details in [PS3-1440P-FINDINGS.md, 1c](PS3-1440P-FINDINGS.md#1c-frame-rate-limit-at-1440p-measured-2026-12-16)) gave clean 1440p at 23.98, 24.97, 29.97, 32.97 and **35.32 Hz** (2800×1500), noise at 36.36 Hz and a black screen at 37.94 Hz. The limit is the horizontal blanking (~240 px minimum), not the clock. This guide only lists the values for 29.97 Hz.
+- The pixel clock of this slot is fixed at 148.351 MHz; the frame rate is 148.351 MHz / (h_total × v_total). A frame rate sweep on the Elgato (details in [PS3-1440P-FINDINGS.md, 1c](PS3-1440P-FINDINGS.md#1c-frame-rate-limit-at-1440p-measured-2026-12-16)) gave clean 1440p at 23.98, 24.97, 29.97, 32.97 and **35.32 Hz** (2800×1500), noise at 36.36 Hz and a black screen at 37.94 Hz. The limit is the horizontal blanking (~240 px minimum), not the clock. This guide lists the values for 29.97 Hz and 35.32 Hz.
 - 50/60 Hz at 1440p would need about 195 / 235 MHz pixel clock, far above the slot's 148 MHz. That is not reachable through the timing table.
 - For video, 30 Hz stays the best choice because it divides 30 fps material evenly.
 - During the scanout experiments (not the timing patch itself) the console froze twice (RSX freeze, emergency shutdown with 3 beeps). A reboot fixed it both times.
