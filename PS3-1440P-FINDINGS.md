@@ -221,7 +221,28 @@ Disassembly of the scanout write path (so we know why, unlike the clock, this ha
 
 There is also **no flat RSX MMIO mirror in the RAM dump**: `0x08600000` / `0x08680000` hold lv2 heap (sentinels `0xFEE1DEAD`, strings, save-lists of EAs), not the live register file, so the current `0x600820` value cannot be read from the dump either — it needs live MMIO access.
 
-**Consequence:** unlike the clock, the 1920 cannot be changed by editing a table. The only durable route is a **payload that writes `0x600820` itself every frame** (it reverts within ~33 ms, as the shadow-register test showed), and the honest first step is still **M1** of [LV1-1440P-PAYLOAD-PLAN.md](LV1-1440P-PAYLOAD-PLAN.md): a minimal payload that only *reads* `0x600800`–`0x600840` live, to confirm `0x600820` is the read width and find the value for 2560 — because `0x600820` being the width is still an inference, not hardware-confirmed. Open question #5 (does a webMAN lv1 poke even reach RSX MMIO EAs?) gates whether this could be a repeated poke instead of a kernel payload; the MMIO base pointer lv1 uses sits at lv1 `[r2-28640]`.
+**Consequence:** unlike the clock, the 1920 cannot be changed by editing a table — the only durable route is writing `0x600820` itself (it reverts within ~33 ms, as the shadow-register test showed). But that register can be reached **without a payload**, because the live RSX MMIO base resolves from the dumps (2026-12-16):
+
+- `0x223C70` reads the base as `ld r11,-0x6FE0(r2)` then `ld r9,0(r11)`. The TOC `r2 = 0x35A038` (from the OPD of `0x223C70` at lv1 `0x32CC70`). In the RAM dump: `*(0x353058) = 0x363E60`, and `*(0x363E60) = 0x0000028000000000`.
+- So the **RSX MMIO window base EA = `0x28000000000`** (the documented lv1 RSX mapping — a strong cross-check). The registers are therefore at a fixed lv1 EA this session can peek:
+
+| Register | EA | Expected / use |
+|---|---|---|
+| image-in head0 (candidate width) | `0x28000600820` | read at 1080p — is it ~`0x0000077F` (1919) or `0x078000..`? |
+| image-in head0 + 4 | `0x28000600824` | maybe height / h-total |
+| image-in head1 | `0x28000602820` | same, second head |
+| FP_HDISPLAY_END (output raster) | `0x28000680820` | known-good sanity check that MMIO peek works |
+| VPLL_COEFF head0 | `0x28000680508` | decodes to the current pixel clock (M/N/P) — second sanity check |
+
+**M1, no build required** — the open question "does a webMAN lv1 peek reach RSX MMIO?" is now a one-line test:
+
+```
+http://<PS3-IP>/peek.lv1?28000680820     # sanity: FP output raster, should be non-zero/non-FFFFFFFF
+http://<PS3-IP>/peek.lv1?28000680508     # sanity: VPLL coeff, should decode to ~148 MHz
+http://<PS3-IP>/peek.lv1?28000600820     # the candidate image-in width, at 1080p
+```
+
+If the two sanity peeks return sensible values, lv1-peek reaches MMIO. Then read `0x28000600820` at 1080p, patch the output to 2560×1440 (section 1a) and read it again: if it stays 1920-ish while the raster is 2560, `0x600820` **is** the read width. **M2** is then a single poke `/poke.lv1?28000600820=<2560 form>` watched for one frame (it will revert); if the window widens for that frame, the register is confirmed and the per-frame-writer payload is justified. All read-only until M2, and M2 is RAM/MMIO-only with the 30-second fallback.
 
 ---
 
