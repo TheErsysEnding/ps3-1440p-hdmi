@@ -1,6 +1,6 @@
 # PS3 → real 2560×1440 over HDMI — analysis and status
 
-**Summary:** A PS3 (Slim CECH-2504, 4.93 Evilnat D-PEX) outputs a real **2560×1440 HDMI signal at 29.97 Hz**, and an app renders fully in 1440p. **Exactly one step** is missing: the RSX reads only a 1920×1080 window from the framebuffer. lv1 resets this one register to 1920 on every frame. This document records everything that works, what was tested and ruled out, and where a shortcut might be.
+**Summary:** A PS3 (Slim CECH-2504, 4.93 Evilnat D-PEX) outputs a real **2560×1440 HDMI signal** — clean from 24 to **~35 Hz** (measured limit, see 1c) — and an app renders fully in 1440p. **Exactly one step** is missing: the RSX reads only a 1920×1080 window from the framebuffer. lv1 resets this one register to 1920 on every frame. This document records everything that works, what was tested and ruled out, and where a shortcut might be.
 
 This is **not** about 4K, but about 1440p (2560×1440).
 
@@ -28,13 +28,35 @@ The 1080p60 entry (index 11, `0x13EDC8`) was rewritten to **2560×1440 active, 3
 
 **Measured:** An Elgato HD60 S+ in OBS reports the input as **2560×1440 @ 29.970 fps** (`v4l2-ctl --list-formats-ext`: `Discrete 2560x1440 … 29.970 fps`). A Full HD monitor also accepted the signal and scaled it down. A 1440p-capable HDMI splitter in front removes HDCP (PS3 HDMI is always HDCP-encrypted and cannot really be turned off on retail/DEX).
 
-> The clock is **fixed** per mode, not calculated freely. Through this entry, only raster combinations on existing clocks are reachable: **29.97 Hz** (3300×1500) and **23.976 Hz** (3750×1650) from the 59.94 slot; at most ~39 Hz. 50/60 Hz would need a higher clock (its own clock calculation).
+> The clock is **fixed** per mode, not calculated freely (confirmed: description refresh = 30.0 → measured 29.97 = 148.351 MHz / (3300·1500), not 30.00). Through this slot only rasters on **148.351 MHz** are reachable. The frame rate follows from the raster size: 148.351 MHz / (h_total·v_total). The measured limit is in 1c.
 
 The step-by-step procedure is in [HOW-TO.md](HOW-TO.md).
 
 ### 1b. App renders fully in 2560×1440
 
 Test build of TEE Vanced (YouTube client, Yo! Player fork, Cell SDK): in test mode `gfx.c` forces `screenW/H = 2560/1440`, framebuffer **pitch 10240**, and at runtime patches the sysutil size table in its own process through PS3MAPI (`cellVideoOutGetResolution` then returns 2560×1440). The log confirms: `[gfx] ready: 2560 x 1440, pitch=10240`. The 3 GCM display buffers are 2560×1440. The patch is in [app/tee-vanced-1440p-test.patch](app/tee-vanced-1440p-test.patch).
+
+### 1c. Frame rate limit at 1440p (measured, 2026-12-16)
+
+Frame rate sweep on the same fixed 148.351 MHz slot clock, sink = Elgato HD60 S+. All modes are 2560×1440 active; only the total raster (= blanking) changes:
+
+| Total raster | H blanking | Real frame rate | Result on the Elgato |
+|---|---|---|---|
+| 3300×1500 | 740 | 29.97 Hz | clean |
+| 3600×1650 | – | 24.97 Hz | clean (standard rate) |
+| 3750×1650 | – | 23.98 Hz | clean (standard rate) |
+| 3000×1500 | 440 | 32.97 Hz | **clean** (confirmed) |
+| 2800×1500 | 240 | 35.32 Hz | **clean** (confirmed, 2560×1440 @ 35.32 fps) |
+| 2720×1500 | 160 | 36.36 Hz | **noise** (signal locks, pixels not clean) |
+| 2640×1481 | 80 | 37.94 Hz | **black** (no lock) |
+
+**Result:** Clean 1440p runs up to **~35 Hz**. The limit is the **minimum horizontal blanking** (~240 px needed), **not** the clock — all modes run at 148.351 MHz. From ~36 Hz (blanking below ~200) sampling gets unclean (noise); from ~38 Hz there is no picture.
+
+**For 50/60 Hz**, 1440p would need about 195 / 235 MHz pixel clock (with reduced blanking) — far above the slot's fixed 148 MHz. That is not reachable through the timing table; it would need a higher PLL clock step (not located, possibly in the protected lv1 area) and probably more than the HDMI chip can do.
+
+**Two pitfalls** (confirmed): (1) The refresh rate in the description table (`0x13F268`) **must match the real output** — announcing "60" while the real rate is 38 gives a black screen. (2) The XMB's **30-second fallback** to the previous resolution is a reliable safety net when a mode fails.
+
+**For video**, **30 Hz** stays the best choice because it divides 30 fps material evenly; 35 Hz is the measured maximum but divides no common frame rate. A monitor with variable refresh (FreeSync) might use the odd rates; the Elgato accepts them up to ~35 Hz.
 
 ---
 

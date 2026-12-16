@@ -1,6 +1,6 @@
 # How to switch the PS3's HDMI output to 2560×1440
 
-This guide gets a real **2560×1440 @ 29.97 Hz** signal out of the PS3's HDMI port. It does **not** yet give you a full 1440p picture: the RSX still reads only a 1920×1080 window from the framebuffer, so the picture sits inside the 1440p frame with black borders (see [Current result](#current-result)).
+This guide gets a real **2560×1440 @ 29.97 Hz** signal out of the PS3's HDMI port (clean 1440p was measured up to ~35 Hz, see [Limits](#limits-and-warnings)). It does **not** yet give you a full 1440p picture: the RSX still reads only a 1920×1080 window from the framebuffer, so the picture sits inside the 1440p frame with black borders (see [Current result](#current-result)).
 
 **No files on the console are changed.** Everything is a write to lv1 RAM through webMAN MOD. A reboot puts everything back to stock.
 
@@ -65,11 +65,13 @@ done
 | `0x13EDF0` | `038B035F0440043B` | `03E503B905A805A3` | packed words |
 | `0x13F268` | `426FC28F` (59.94) | `41F00000` (30.0) | refresh rate (float) |
 
-Why these numbers: **pixel clock = h_total × v_total × refresh**. Here 3300 × 1500 × 30 = **148.5 MHz**, exactly the 1080p60 clock the HDMI chip already handles. 3300 and 1500 are each already used by stock modes (576i uses h_total 3456; the 3D modes use v_total 1500), so every single value stays inside a proven range.
+Why these numbers: **pixel clock = h_total × v_total × refresh**. Here 3300 × 1500 × 30 = **148.5 MHz**, exactly the 1080p60 clock the HDMI chip already handles. The slot really runs at 148.351 MHz (148.5 / 1.001), which is why the measured rate is 29.97 Hz. The refresh value at `0x13F268` must match the real output rate, otherwise the screen stays black. 3300 and 1500 are each already used by stock modes (576i uses h_total 3456; the 3D modes use v_total 1500), so every single value stays inside a proven range.
 
 ## Step 4: select 1080p again
 
 In Video Output Settings, pick **HDMI → 1080p** again. The console sets the mode from the patched entry and the HDMI output switches to **2560×1440 @ 29.97 Hz**.
+
+If the screen stays black, do nothing: after 30 seconds the XMB falls back to the previous resolution.
 
 ## Optional: center the picture
 
@@ -106,6 +108,8 @@ Reboot the console. Everything above lives in RAM only.
 
 ## Limits and warnings
 
-- The pixel clock is fixed per mode. From the 59.94 Hz slot only **29.97 Hz** (3300×1500) and **23.976 Hz** (3750×1650) are reachable, about 39 Hz at most. 50/60 Hz at 1440p would need a higher clock.
+- The pixel clock of this slot is fixed at 148.351 MHz; the frame rate is 148.351 MHz / (h_total × v_total). A frame rate sweep on the Elgato (details in [PS3-1440P-FINDINGS.md, 1c](PS3-1440P-FINDINGS.md#1c-frame-rate-limit-at-1440p-measured-2026-12-16)) gave clean 1440p at 23.98, 24.97, 29.97, 32.97 and **35.32 Hz** (2800×1500), noise at 36.36 Hz and a black screen at 37.94 Hz. The limit is the horizontal blanking (~240 px minimum), not the clock. This guide only lists the values for 29.97 Hz.
+- 50/60 Hz at 1440p would need about 195 / 235 MHz pixel clock, far above the slot's 148 MHz. That is not reachable through the timing table.
+- For video, 30 Hz stays the best choice because it divides 30 fps material evenly.
 - During the scanout experiments (not the timing patch itself) the console froze twice (RSX freeze, emergency shutdown with 3 beeps). A reboot fixed it both times.
 - **Never flash lv1.** Only write to RAM, and only on a console you can afford to experiment with.
