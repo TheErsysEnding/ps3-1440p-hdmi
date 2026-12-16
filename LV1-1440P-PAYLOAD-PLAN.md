@@ -167,3 +167,23 @@ Checked against the real CFW and the local disk:
 - **So Route B is a real, not-yet-startable build project.** Three prerequisites, none derivable from the dumps: **(a)** Mamba source (open source, from GitHub); **(b)** a verified bare-metal PPC64 HV toolchain; **(c)** the exact payload-load mechanism for this Evilnat/Cobra 8.5. M1 (the read-only HV payload) presupposes all three.
 
 The payload *logic* (§13) is complete and grounded; the gap is purely the HV build/load environment. This is the decision point: take on the HV-payload build project, or stop at the current documented result (working 1440p30 signal, the clock lever, and the scanout mapped to one register with the fix fully specified).
+
+## 14. Route B scoping (2026-12-16): two non-flash paths
+
+The goal is a hook that writes the scanout width (`0x600820`=2560) coherently, **without flashing**. Scoping found the flash-free routes and the one hard constraint.
+
+**The constraint that rules out the "obvious" build.** This CFW's Cobra payload lives in **`/dev_flash/sys/stage2.{cex,dex}`** (seen in the console's dev_flash). Editing it = a flash write — forbidden. And a key fact from the record: a CFW kernel payload runs in **lv2 context**, which can read/write lv1 memory (that is what webMAN's lv1-poke does) but has **no clean way to run code in lv1/HV context or `icbi` lv1's instruction cache** — exactly why the P2 RAM patch was a no-op. So any approach that relies on patching hot lv1 code from lv2 at runtime fails the same way. Two routes get around this:
+
+**Path A — custom Mamba payload, loaded from HDD (non-flash).** Mamba is an open-source kernel payload that replaces Cobra and, unlike the flash stage2, is loaded from **`/dev_hdd0/plugins/kernel/`** via `boot_plugins_kernel_nocobra.txt` — on the HDD, never flash, reversible by editing that text file. Plan:
+- Source: `aldostools/Mamba` (GPL-3). Toolchain: `ps3toolchain` (bucanero/ or ps3dev/), open-source autobuild — **not** the Cell SDK (which only builds PPU apps).
+- Add our patch to Mamba's **boot-time lv1-patch set**: at boot, before the display writer `0x223C70` is ever executed (so its I-cache line is still cold and no `icbi` is needed), patch `0x223C80` `7CBD2B78`→`3BA50280`, or install a flip hook that writes `0x600820`/`0x602820`=2560 + `FP_TG_CONTROL` NATIVE. Gate it on the marker file.
+- Caveats to confirm on Evilnat: that its built-in Cobra can be disabled and Mamba loaded from HDD instead (the "nocobra" path), and the exact point in Mamba's init where lv1 is patched coherently. Mamba cannot run alongside Cobra, so this swaps the CFW's payload for the session (reversible, non-flash).
+- Effort: real build project — set up ps3toolchain, build Mamba, add ~20 lines, test-load. Days, iterative, crash-prone (RAM-only, reboot recovers).
+
+**Path B — poke-only trampoline (no toolchain, no flash, webMAN only).** Sidesteps the I-cache without any build: redirect a **data function-pointer** that lv1 calls per flip (a data write — no I-cache issue) to a small routine we **inject into cold lv1 RAM** (never-executed scratch, so the first call fetches it fresh — no stale I-cache). That injected routine runs **in lv1 context**, so it can write `0x600820`=2560 (and `icbi` if it also patches the writer) and then tail-call the original target. Everything is webMAN `/poke.lv1` into the low (<16 MB) RAM we have proven writable.
+- Found so far: the lv1 `gpu_context_attribute` (call 225) **opcode dispatcher is at ~`0x210500`–`0x2112E0`** (flip `0x102` at `0x210E24`), and lv1 has ~10 000 indirect calls (`bctrl`). What remains: pin down one per-flip indirect call whose pointer sits in **writable** RAM, hand-assemble the ~10-instruction routine, and find a cold scratch region (the padding runs like `0x5901CC`, or a larger free block).
+- Effort: more reverse-engineering, no build; most delicate (a wrong pointer or routine = hard crash, reboot recovers). Constraint-perfect: RAM-only, no toolchain, no Cobra/Mamba swap.
+
+**Feasibility verdict:** Route B is **feasible without flashing**, two ways. Path A is the more standard, more reliable route but needs a toolchain and a Cobra→Mamba swap; Path B needs no build but more RE and is the most delicate. Both honor RAM-only / never-flash. Recommended next concrete step either way: still **M1 read** — confirm `0x600820` is the width — which Path A does cheaply in Mamba at boot, or Path B does once the trampoline runs.
+
+Sources: aldostools/Mamba, Ps3itaTeam/MAMBA, bucanero/ps3toolchain, ps3dev/ps3toolchain, Evilnat/Cobra-PS3, PSDevWiki (Boot Order, Hypervisor RE), webMAN-MOD wiki.
