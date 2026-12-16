@@ -1,8 +1,8 @@
 # PS3 → real 2560×1440 over HDMI — analysis and status
 
-**Summary:** A PS3 (Slim CECH-2504, 4.93 Evilnat D-PEX) outputs a real **2560×1440 HDMI signal** — clean from 24 to **~35 Hz** (measured limit, see 1c) — and an app renders fully in 1440p. **Exactly one step** is missing: the RSX reads only a 1920×1080 window from the framebuffer. lv1 resets this one register to 1920 on every frame. This document records everything that works, what was tested and ruled out, and where a shortcut might be.
+**Summary:** A PS3 (Slim CECH-2504, 4.93 Evilnat D-PEX) outputs a real **2560×1440 HDMI signal** — clean from 24 to **~35 Hz** at the stock per-mode clock (see 1c). Two things were thought to be fixed and turned out not to be: (a) the pixel clock is **not** unfindable — it sits in a pokeable lv1 table, and the PLL can be pushed from 148 MHz to **297 MHz** with one byte (see **1d**), which is the 1440p60 / 4K30 clock; (b) the open question is now only whether the HDMI chip transmits it. **Still missing** for a full picture: the RSX reads only a 1920×1080 window from the framebuffer and resets it to 1920 every frame (section 2).
 
-This is **not** about 4K, but about 1440p (2560×1440).
+This document records everything that works, what was tested and ruled out, and where a shortcut might be.
 
 ---
 
@@ -109,6 +109,59 @@ All go into the **1080p60 slot** (`0x13EDC8` / `0x13F268`), like 1440p30 in 1a. 
 ```
 
 Procedure: set the PS3 to 720p, write the values, then switch to 1080p in the XMB (the pokes live in RAM only; a reboot restores everything). `0x13EDD0`, `0x13EDD8`, `0x13EDE0` and the description width/height are identical for all 1440p rates; only `0x13EDC8` (h_total), `0x13EDE8`/`0x13EDF0` (HSync position) and `0x13F268` (refresh) change. Ready-to-use URLs and a script: [HOW-TO.md](HOW-TO.md#other-frame-rates-33-and-35-hz).
+
+### 1d. The pixel clock IS in a pokeable table — the 154 MHz "wall" is a table limit, not hardware (2026-12-16)
+
+A deeper dump analysis (two independent passes, then re-verified byte-for-byte against `LV1-FW4.93.bin`) overturns the earlier assumption that the clock is unfindable and fixed. **There is a per-mode PLL coefficient table in lv1, in the clear, at the same pokeable offsets as the timing table**, right after the description table:
+
+- **Table A @ `0x13F400`**, **Table B @ `0x13F478`** — 8 records of 12 bytes each, preceded by the 54.0 MHz reference marker (`0x42580000`) at `0x13F3F4`.
+- Record layout: `[f32 clock MHz][u8 ctrl=0][u8 N1][u8 M1][u8 N2][u8 M2][u8 P][u16 pad]`.
+- **Formula, verified on all 16 entries:** `clock = 54 MHz × (N1/M1) × (N2/M2) / 2^P`. It is the two-stage NV40 VPLL; the two tables carry the same 8 clocks with different factorizations (the two display heads / PLL stages). The two coefficient u32 the earlier scan saw as opaque "mid/trail" words are exactly these `N1,M1,N2,M2,P` bytes.
+
+lv1 writes the clock during mode-set from **clear code at `0x6815b4`** (measured entropy 4.3 = ordinary code, *not* the encrypted `0x377xxx` segment) into the nouveau NV40 VPLL registers `0x680508`/`0x680578` (head0) via the known `addis 0x0068` MMIO idiom. Only the *row selection* (which entry per resolution) lives in the encrypted segment — that does not block editing a row **in place**, because the writer reads only the coefficient bytes, never the float.
+
+Decoded table A (the stock clocks, all verified):
+
+| @offset | clock | N1 | M1 | N2 | M2 | P | VCO |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `0x13F40C` | 148.35 | 50 | 13 | 20 | 7 | 2 | 593.4 |
+| `0x13F424` | 148.5 | 9 | 2 | 22 | 9 | 2 | 594.0 |
+| `0x13F43C` | 108.0 | 14 | 4 | 16 | 7 | 2 | 432.0 |
+| `0x13F448` | 154.0 | 22 | 9 | 14 | 3 | 2 | 616.0 |
+| `0x13F454` | 85.5 | 8 | 2 | 19 | 6 | 3 | 684.0 |
+
+**The key insight:** the 1080p60/1440p slot's clock entry (`0x13F40C`, the 148.351 MHz we measured) already has a **VCO of 593.4 MHz**. `P` is only a post-VCO power-of-two divider, so it can be lowered without re-locking the VCO:
+
+| P | clock | rate on the 3300×1500 (1440p) raster |
+|---:|---:|---|
+| 2 (stock) | 148.35 MHz | 29.97 Hz |
+| **1** | **296.7 MHz** | **59.94 Hz** |
+| 0 | 593.4 MHz | 119.9 Hz |
+
+So **297 MHz is one byte away** — the "154 MHz is the most the PS3 makes" ceiling was the *table's* highest entry, not the PLL's limit. 296.7 MHz is the standard clock for both **1440p60** and **4K30**.
+
+**The real wall now — untested:** whether the RSX TMDS output plus the Panasonic MN8647091 HDMI transmitter will actually lock and transmit ~297 MHz. The chip has no public datasheet; by class analogy to the SiI9134 / AD9389B its usable pixel-clock limit is ~165 MHz (→ it would refuse 297 and the screen stays black). But the PS3 is HDMI 1.3 (spec cap 340 MHz), and only a console test settles it. This is the single highest-leverage experiment left.
+
+**Feasibility, updated:**
+
+| Target | clock needed | PLL can make it | HDMI chip | Verdict |
+|---|---|---|---|---|
+| 1440p60 | 296.7 (std) / ~241 (RB) | **yes** — P=1, verified | unknown (~165 inferred) | **testable** |
+| 4K30 | 296.7 (std) / ~262 (RB) | **yes** — P=1 | unknown | **testable** (+ scanout) |
+| 4K60 | ~533–594 | yes — P=0 = 593.4 | no — over HDMI 1.3's 340 MHz | **excluded** at the output |
+
+Two caveats for real 4K: the **scanout 1920×1080 image-in blocker** (section 2) is independent of the clock — even a 4K30 or 1440p60 signal would still show a centred 1080p image until that payload is done; and 4K60's clock exceeds the HDMI 1.3 link spec regardless.
+
+**The experiment (RAM-only, reversible, 30-second XMB fallback).** Take the working 1440p30 mode (raster 3300×1500, section 1a) and halve `P` on both tables, then keep the 59.94 descriptor refresh so the announced rate matches the real output:
+
+```
+# turn the existing 1440p30 slot into 1440p60 (296.7 MHz) — TEST, chip limit unknown
+http://<PS3-IP>/poke.lv1?13F415=01        # table A, 148.35 entry: P 2 -> 1
+http://<PS3-IP>/poke.lv1?13F48D=01        # table B, 148.35 entry: P 2 -> 1
+http://<PS3-IP>/poke.lv1?13F268=426FC28F  # descriptor refresh back to 59.94
+```
+
+Both tables are poked because which one feeds the active head is not yet confirmed. Then switch 720p → 1080p as usual. If the Elgato locks at 2560×1440 @ 59.94, the chip passes ~297 MHz and 1440p60 / 4K30 timings become real (scanout caveat aside). A black screen means the ~165 MHz chip wall is confirmed; the 30-second fallback restores 720p. Watch for an RSX freeze — a reboot restores everything. (This supersedes section 1d's earlier "~154 MHz is the wall, 4K doubly excluded" conclusion: the PLL side is not the wall; the chip is, and it is now empirically testable.)
 
 ---
 
