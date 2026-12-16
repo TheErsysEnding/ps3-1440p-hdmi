@@ -1,0 +1,135 @@
+diff --git a/libs/simple-lib-app/src/gfx.c b/libs/simple-lib-app/src/gfx.c
+index a5783c7..81ef0c8 100644
+--- a/libs/simple-lib-app/src/gfx.c
++++ b/libs/simple-lib-app/src/gfx.c
+@@ -12,6 +12,9 @@
+ #include <sys/sys_time.h>
+ #include <sys/synchronization.h>   // (V3.1.0 Test 4) the command buffer's lock, shared with TEE VP9's RSX part
+ #include <sys/ppu_thread.h>        // ... and which thread draws (a pause from another one)
++#include <sys/prx.h>               // (1440p test) the modules of this process, to find the system's size table
++#include <sys/process.h>           // ... this process's id, for PS3MAPI
++#include <sys/syscall.h>           // ... Cobra's syscall 8
+ #include <cell/gcm.h>
+ #include <cell/codec/pngdec.h>
+ #include <cell/sysmodule.h>
+@@ -46,6 +49,18 @@
+ #define LOCAL_BLOCKS         16              // ... in pieces (it takes 13)
+ #define LAPS_LOGGED          20              // the first restarts of the piece get a line each
+ #define RSX_MARKER           DBG_DIR "/rsx-active"
++// (1440p test) The switch of a test build for 2560x1440 display buffers. When this file exists and the system is
++// in 1080p, the display buffers are 2560x1440 (pitch 10240) instead of the system's 1920x1080. The TV only gets
++// 1440p with the lv1 video-timing patch applied in RAM (the 1080p59.94 entry turned into 2560x1440 with a
++// 3300x1500 total, which runs at 29.97 Hz); without it the output stays 1080p and shows the top-left 1920x1080
++// of the buffer. Delete the file to switch it off.
++#define TEST_1440P_MARKER    DBG_DIR "/1440p"
++// (1440p test) Cobra's PS3MAPI, as webMAN MOD calls it (include/ps3mapi/ps3mapi.h there): syscall 8, opcode 0x7777,
++// then "set process memory" (0x0032) with pid, address, buffer and size. It writes where the process itself cannot,
++// such as a system module's read-only segment. Only on CFW with Cobra (or HEN); elsewhere the call fails harmlessly.
++#define SC_COBRA_SYSCALL8           8
++#define SYSCALL8_OPCODE_PS3MAPI     0x7777
++#define PS3MAPI_OPCODE_SET_PROC_MEM 0x0032
+ 
+ // max quads per frame (6 verts each). the batch costs 24 bytes per vertex in two
+ // buffers, so this is 4.5 MB of the console's ~250 MB of graphics memory - cheap
+@@ -922,6 +937,67 @@ static void setUpLocalPool(void)
+    if (!localPool) logWarn("[gfx] shared: no 2 MB of RSX memory for TEE VP9's RSX part - it stays off\n");
+ }
+ 
++// (1440p test) Cobra's "set process memory" on this process; 0 when written. The pid is asked for BEFORE the
++// syscall's registers are loaded: sys_process_getpid is itself an inline sc that returns in r3, and called inside
++// system_call_6's arguments it overwrote the opcode already in r3 (seen in the disassembly of build 2).
++static int ps3mapiSetOwnMemory(uint64_t address, const void *data, uint64_t size)
++{
++   uint64_t pid = (uint64_t)(uint32_t)sys_process_getpid();
++   system_call_6(SC_COBRA_SYSCALL8, SYSCALL8_OPCODE_PS3MAPI, PS3MAPI_OPCODE_SET_PROC_MEM,
++                 pid, address, (uint64_t)(uint32_t)data, size);
++   return_to_user_prog(int);
++}
++
++// (1440p test) The system library keeps a table of video-out sizes, {id, width, height} for 1080 (1), 720 (2), 480 (4),
++// 576 (5) and the 1080-line widths. cellVideoOutGetResolution answers from it, and the size the output is configured
++// with comes from it too (found on the hardware: the 1080p row of this process's copy is what lv1 receives). Every
++// process loads its own copy with the library, so only this process can change its own one, and the copy lies in a
++// read-only segment: PS3MAPI writes it. The 1080p row becomes 2560x1440. Returns the rows changed.
++static int patchSysutilSizeTable(void)
++{
++   static const uint32_t rows[9]     = { 1, 1920, 1080, 2, 1280, 720, 4, 720, 480 };
++   static const uint32_t size1440[2] = { 2560, 1440 };
++   sys_prx_id_t ids[64];
++   sys_prx_get_module_list_t list;
++   memset(&list, 0, sizeof list);
++   list.size   = sizeof list;
++   list.max    = 64;
++   list.idlist = ids;
++   int ret = sys_prx_get_module_list(0, &list);
++   if (ret != CELL_OK) {
++      logError("[gfx] 1440p test: sys_prx_get_module_list: 0x%08x\n", (unsigned)ret);
++      return 0;
++   }
++   int changed = 0;
++   for (uint32_t m = 0; m < list.count && m < 64; ++m) {
++      sys_prx_segment_info_t segments[8];
++      char filename[256];
++      sys_prx_module_info_t info;
++      memset(&info, 0, sizeof info);
++      info.size          = sizeof info;
++      info.filename      = filename;
++      info.filename_size = sizeof filename;
++      info.segments      = segments;
++      info.segments_num  = 8;
++      if (sys_prx_get_module_info(ids[m], 0, &info) != CELL_OK) continue;
++      uint32_t segmentCount = info.segments_num < 8 ? info.segments_num : 8;
++      for (uint32_t s = 0; s < segmentCount; ++s) {
++         const uint32_t *words = (const uint32_t *)(uintptr_t)segments[s].base;
++         size_t count = (size_t)(segments[s].filesz / 4);
++         for (size_t i = 0; i + 9 <= count; ++i) {
++            if (words[i] != 1 || words[i + 1] != 1920 || memcmp(&words[i], rows, sizeof rows) != 0) continue;
++            uint64_t at = (uint64_t)(uintptr_t)&words[i + 1];
++            ret = ps3mapiSetOwnMemory(at, size1440, sizeof size1440);
++            logInfo("[gfx] 1440p test: size table in %.30s at 0x%08x: write 0x%08x, the 1080p row is now %u x %u\n",
++                    info.name, (unsigned)at, (unsigned)ret, (unsigned)words[i + 1], (unsigned)words[i + 2]);
++            if (words[i + 1] == 2560 && words[i + 2] == 1440) ++changed;
++         }
++      }
++   }
++   if (!changed) logWarn("[gfx] 1440p test: no size table changed - the picture stays 1920x1080 inside the 1440p frame\n");
++   return changed;
++}
++
+ int initGfx(GfxVsync vsync)
+ {
+    int ret;
+@@ -954,12 +1030,22 @@ int initGfx(GfxVsync vsync)
+    ret = cellVideoOutGetState(CELL_VIDEO_OUT_PRIMARY, 0, &videoState);
+    if (ret < 0) return ret;
+ 
++   // (1440p test) see TEST_1440P_MARKER: the virtual 1920x1080 canvas is then scaled up to 2560x1440 by the viewport.
++   // The system's table must say 2560x1440 for 1080p before the size is asked for and the output configured.
++   int test1440p = videoState.displayMode.resolutionId == CELL_VIDEO_OUT_RESOLUTION_1080 && fileExists(TEST_1440P_MARKER);
++   if (test1440p) patchSysutilSizeTable();
++
+    CellVideoOutResolution res;
+    ret = cellVideoOutGetResolution(videoState.displayMode.resolutionId, &res);
+    if (ret < 0) return ret;
+ 
+    screenW = res.width;
+    screenH = res.height;
++   if (test1440p) {
++      logInfo("[gfx] 1440p test: the system now reports %d x %d for 1080p\n", screenW, screenH);
++      screenW = 2560;
++      screenH = 1440;
++   }
+    framePitch = cellGcmGetTiledPitchSize(cellGcmAlign(CELL_GCM_ZCULL_ALIGN_WIDTH, screenW) * BYTES_PER_PIXEL);
+ 
+    // configure video output
+@@ -1020,6 +1106,10 @@ int initGfx(GfxVsync vsync)
+    uint16_t rates = videoState.displayMode.refreshRates;   // one vblank of the screen, for the distance between flips
+    screenVblankUs = (rates & CELL_VIDEO_OUT_REFRESH_RATE_59_94HZ) ? 16683 : (rates & CELL_VIDEO_OUT_REFRESH_RATE_60HZ) ? 16667
+                   : (rates & CELL_VIDEO_OUT_REFRESH_RATE_50HZ) ? 20000 : (rates & CELL_VIDEO_OUT_REFRESH_RATE_30HZ) ? 33333 : 0;
++   if (test1440p) {
++      screenVblankUs = 33367;   // (1440p test) the patched mode runs at 29.97 Hz, whatever the system reports
++      logInfo("[gfx] 1440p test: display buffers %d x %d, pitch %u (%s is there)\n", screenW, screenH, framePitch, TEST_1440P_MARKER);
++   }
+    // (V3.1.0 Test 4) the flips wake the shared mode's wait for them (gfxPreviousFlipDone)
+    if (!flipSemaOk) {
+       sys_semaphore_attribute_t semaAttr;

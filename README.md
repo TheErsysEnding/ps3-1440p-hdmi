@@ -1,20 +1,24 @@
-# PS3 → echtes 2560×1440 über HDMI
+# PS3 → real 2560×1440 over HDMI
 
-**Geschafft:** Eine PS3 Slim (CECH-2504, Evilnat 4.93 D-PEX) gibt über HDMI ein echtes **2560×1440-Signal bei 29,97 Hz** aus. Erreicht wurde das mit einem RAM-Patch der lv1-Timing-Tabelle. Gemessen mit einer Elgato HD60 S+ (OBS meldet 2560×1440 @ 29,970 fps).
+**Working:** A PS3 Slim (CECH-2504, Evilnat 4.93 D-PEX) outputs a real **2560×1440 signal at 29.97 Hz** over HDMI. This comes from a RAM patch of lv1's video timing table. Measured with an Elgato HD60 S+ (OBS reports 2560×1440 @ 29.970 fps).
 
-**Noch offen:** Die RSX liest weiterhin nur ein **1920×1080-Fenster** aus dem Framebuffer. Das Bild sitzt deshalb mit schwarzen Rändern im 1440p-Raster, obwohl die App schon voll in 2560×1440 rendert. Das lv1 setzt diese Lesebreite bei jedem Bildwechsel neu auf 1920, deshalb hält kein RAM-Poke.
+**Not working yet:** The RSX still reads only a **1920×1080 window** from the framebuffer. The picture therefore sits inside the 1440p frame with black borders, even when an app renders the full 2560×1440. lv1 resets that read width to 1920 on every flip, so a RAM poke of it does not hold.
 
-## Dokumente
+![Default: the 1920×1080 picture in the top-left of the 2560×1440 frame](images/default-top-left.png)
 
-| Datei | Inhalt |
+## Documents
+
+| File | Contents |
 |---|---|
-| [PS3-1440P-FINDINGS.md](PS3-1440P-FINDINGS.md) | Was funktioniert (Timing-Patch mit allen Adressen und Werten), was getestet und ausgeschlossen wurde, Analyse der Anzeigekette, offene Fragen |
-| [LV1-1440P-PAYLOAD-PLAN.md](LV1-1440P-PAYLOAD-PLAN.md) | Fahrplan für ein lv1-/Kernel-Payload, das die Lesebreite pro Bild auf 2560×1440 setzt (Meilensteine M1–M5) |
+| [HOW-TO.md](HOW-TO.md) | **Step-by-step guide:** what you need, the webMAN commands for the timing patch, optional centering, the 1440p app test |
+| [PS3-1440P-FINDINGS.md](PS3-1440P-FINDINGS.md) | What works, what was tested and ruled out, analysis of the display chain, open questions |
+| [LV1-1440P-PAYLOAD-PLAN.md](LV1-1440P-PAYLOAD-PLAN.md) | Plan for an lv1/kernel payload that sets the read size to 2560×1440 every frame (milestones M1–M5) |
+| [app/tee-vanced-1440p-test.patch](app/tee-vanced-1440p-test.patch) | App side: the TEE Vanced test build with 2560×1440 display buffers |
 
-## Nicht enthalten
+## Not included
 
-Die Flash-, RAM- und lv1-Dumps, `dev_flash*`, `eid_root_key` und `metldr` bleiben lokal. Sie enthalten konsolenspezifische Daten (IDPS, EID) und Sony-Firmware.
+The flash, RAM and lv1 dumps, `dev_flash*`, `eid_root_key` and `metldr` stay local. They contain console-specific data (IDPS, EID) and Sony firmware. None of them are needed to apply the patch.
 
-## Vorsicht
+## Caution
 
-Alle Patches nur im RAM. Bei den Versuchen hing die Konsole zweimal komplett (RSX-Freeze, Notabschaltung mit 3 Pieptönen); ein Neustart hat jedes Mal alles wiederhergestellt. **Niemals lv1 flashen.**
+All patches are RAM only. During the experiments the console froze completely twice (RSX freeze, emergency shutdown with 3 beeps); a reboot restored everything both times. **Never flash lv1.**

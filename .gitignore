@@ -1,8 +1,13 @@
-# Whitelist: nur die Doku wird versioniert.
-# Flash-, RAM- und lv1-Dumps, dev_flash*, eid_root_key, metldr und Logs
-# enthalten konsolenspezifische Daten (IDPS/EID) und bleiben lokal.
+# Whitelist: only the documentation is versioned.
+# The flash, RAM and lv1 dumps, dev_flash*, eid_root_key, metldr and logs
+# contain console-specific data (IDPS/EID) and stay local.
 *
 !.gitignore
 !README.md
+!HOW-TO.md
 !PS3-1440P-FINDINGS.md
 !LV1-1440P-PAYLOAD-PLAN.md
+!images/
+!images/*.png
+!app/
+!app/*.patch
