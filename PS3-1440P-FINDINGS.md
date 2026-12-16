@@ -219,6 +219,8 @@ Disassembly of the scanout write path (so we know why, unlike the clock, this ha
 - The resolution table `0x89E690` has no effect (section 3).
 - There is **no `2560×1440` and no `1919×1079` anywhere** in lv1 (searched), so there is no hidden slot to borrow; `1920×1080` appears in several tables, but which one the encrypted helper turns into the `0x600820` value is not visible.
 
+There is also **no flat RSX MMIO mirror in the RAM dump**: `0x08600000` / `0x08680000` hold lv2 heap (sentinels `0xFEE1DEAD`, strings, save-lists of EAs), not the live register file, so the current `0x600820` value cannot be read from the dump either — it needs live MMIO access.
+
 **Consequence:** unlike the clock, the 1920 cannot be changed by editing a table. The only durable route is a **payload that writes `0x600820` itself every frame** (it reverts within ~33 ms, as the shadow-register test showed), and the honest first step is still **M1** of [LV1-1440P-PAYLOAD-PLAN.md](LV1-1440P-PAYLOAD-PLAN.md): a minimal payload that only *reads* `0x600800`–`0x600840` live, to confirm `0x600820` is the read width and find the value for 2560 — because `0x600820` being the width is still an inference, not hardware-confirmed. Open question #5 (does a webMAN lv1 poke even reach RSX MMIO EAs?) gates whether this could be a repeated poke instead of a kernel payload; the MMIO base pointer lv1 uses sits at lv1 `[r2-28640]`.
 
 ---
