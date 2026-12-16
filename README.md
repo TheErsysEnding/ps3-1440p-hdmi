@@ -2,7 +2,7 @@
 
 **Working:** A PS3 Slim (CECH-2504, Evilnat 4.93 D-PEX) outputs a real **2560×1440 signal** over HDMI, at 29.97 Hz in the guide and clean up to **~35 Hz** in a frame rate sweep. This comes from a RAM patch of lv1's video timing table. Measured with an Elgato HD60 S+ (OBS reports 2560×1440 @ 29.970 fps; 35.32 fps at the limit).
 
-**Not working yet:** The RSX still reads only a **1920×1080 window** from the framebuffer. The picture therefore sits in the middle of the 1440p frame with black borders, even when an app renders the full 2560×1440. lv1 resets that read width to 1920 on every flip, so a RAM poke of it does not hold.
+**Not working yet:** The RSX still reads only a **1920×1080 window** from the framebuffer. The picture therefore sits in the middle of the 1440p frame with black borders, even when an app renders the full 2560×1440. lv1 keeps re-applying 1920, so a plain RAM poke of that register does not hold — changing it needs code running in the hypervisor.
 
 ![The 1920×1080 picture centered in the 2560×1440 frame](images/centered.png)
 
