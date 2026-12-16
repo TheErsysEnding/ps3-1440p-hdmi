@@ -234,6 +234,12 @@ There is also **no flat RSX MMIO mirror in the RAM dump**: `0x08600000` / `0x086
 
 **Consequence:** there is **no webMAN shortcut** for the scanout width. `0x600820` can be reached only from code running in lv1/RSX context, so confirming it (even just reading it) and setting it to 2560 both require the **per-frame writer payload** — milestones M1–M5 of [LV1-1440P-PAYLOAD-PLAN.md](LV1-1440P-PAYLOAD-PLAN.md), now with the base EA and register address already resolved. The payload's own first step is to read `0x28000600820` and confirm it is the read width (still an inference, since the console could never peek it). Do **not** probe these EAs with webMAN.
 
+### 2b. P2 basis set up and confirmed on the v4.0.3 1440p app (2026-12-16)
+
+The 1440p test build was rebuilt on **v4.0.3** (branch `test/1440p-v4.0.3`, the patch applies unchanged — gfx.c is identical v4.0.0–v4.0.3) and runs; the log confirms real 2560×1440 buffers: `[gfx] ready: 2560 x 1440 (virtual 1920 x 1080), pitch=10240`. With the console in the patched 2560×1440 @ 29.97 mode, the Elgato shows the app content in a 1920×1080 window with black borders — **and the 4th language column is clipped off the right edge**, i.e. the framebuffer genuinely holds content past x=1920 while the scanout reads only 1920. This is a clean, unambiguous basis for P2: if the scanout width goes to 2560, that clipped column must appear. (Also confirmed: the app's PS3MAPI sysutil-size-table patch works — the system reports 2560×1440 for 1080p.)
+
+**Receiver note:** the custom **3300×1500 @ 29.97** raster locks cleanly on an Elgato HD60 S+, but the user's real monitor shows vertical noise bands — our raster is not a standard 1440p timing, so it is a receiver-tolerance issue, not a setup fault. For a monitor-friendly result later, trim the timing toward **CVT-RB 2560×1440** (standard sync positions, smaller blanking) rather than the generous 3300×1500 used here for the HDMI-chip margin.
+
 ---
 
 ## 3. What was tested and ruled out (all live, RAM poke)
