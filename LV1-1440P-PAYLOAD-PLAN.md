@@ -140,3 +140,21 @@ P2 was run with the v4.0.3 1440p app rendering real 2560×1440 (log `[gfx] ready
 **Honest caveat:** a no-op cannot, by itself, prove the patch ran — it is also formally consistent with "`0x600820` is not the read width." The I-cache explanation is the most likely given the single-funnel disassembly, but `0x600820` = width stays an inference. **Route B resolves both at once:** its first action reads `0x600820` live (confirming the width) before writing it.
 
 **Route B is now the only path** for the scanout width: a loaded (never-flashed) mamba-class HV payload that, in lv1 context, writes `0x600820`/`0x602820` = 2560 each flip (or patches `0x223C80` once) **and** issues `dcbst; sync; icbi; isync`. That is a real ps3dev/mamba build, not a poke — a separate decision. Everything up to this register is solved; this is the frontier.
+
+## 13. Route B spec (2026-12-16): the HV payload
+
+Route B runs code in **lv1/HV context**, loaded at runtime, **never flashed**, gone on reboot. Everything it needs is already resolved from the dumps.
+
+**The one gating question (CFW-specific, must be answered first):** what HV-code-execution path does this Evilnat 4.93 D-PEX / Cobra 8.5 setup expose? webMAN's lv1-poke is data-only (no `icbi`, proven), so it cannot install a working hook by itself. Candidates to confirm on the actual CFW: a chained **Cobra payload** (loaded with cache coherency by the payload loader), an entry in the CFW's **boot-time lv1-patch table** (applied coherently at boot), or a Cobra **syscall-8 "install lv1 hook"** primitive if 8.5 has one. This is not derivable from the dumps — it is a CFW-internals research step for whoever knows this CFW. Until it is known, Route B cannot be built; everything below is the payload *logic* to drop into whichever mechanism wins.
+
+**Resolved constants (from §10):** RSX MMIO base `0x28000000000` (live: `*(*(r2-0x6FE0))`, i.e. `r11=*(0x353058)=0x363E60`, `base=*(0x363E60)`). image-in `base+0x600820` (head0), `+0x602820` (head1). FP_TG_CONTROL `base+0x680848`. The single clear writer is `0x223C70`; its value instruction is `0x223C80`.
+
+**M1 — read-only payload (do this first, confirms the register):** in HV context, read `base+0x600820`, `base+0x602820`, `base+0x680820` (FP output raster, sanity), `base+0x680508` (VPLL, sanity) and log them. If `0x600820` reads ~`0x077F`/`0x0780` (1919/1920) at 1080p and stays ~1920 while the output raster is 2560, **`0x600820` is confirmed the read width** — the one thing the P2 no-op could not prove. Lowest risk, no display change.
+
+**M2 — set the width.** Two equivalent options, both needing the HV `icbi` webMAN lacks:
+- **(a) code-patch + flush:** write `0x223C80 = 3BA50280` (the Route-A word), then `dcbst; sync; icbi; isync` on that line. lv1's own per-flip calls then write value+640 = 2560. Simplest; affects 1080p too, so gate it on the 1440p marker / mode.
+- **(b) flip hook:** hook the DISPLAY_FLIP path (gpu_context_attribute opcode `0x102`) and write `base+0x600820 = 0x0A00`/`0x09FF` (+`0x602820`) and `FP_TG_CONTROL` NATIVE each flip, after lv1's own write. More code, but conditional and self-contained.
+
+**M3 — switch + package.** Gate on the existing marker file `/dev_hdd0/tmp/TEE_Vanced/1440p`; keep the original `0x223C80` word and restore it + `icbi` on unload; develop only on the test PS3; RAM-only, reboot is the reset, never flash.
+
+**Expected payoff if it works:** lv1/the payload writes 2560 into the (I-cache-coherent) scanout width each flip → the RSX reads the full 2560 → the clipped 4th language column (§2b) appears → real full 2560×1440 at 29.97 Hz. The content-tiling limit (§1d) only matters above ~35 Hz, so 1440p30 is the clean target.
