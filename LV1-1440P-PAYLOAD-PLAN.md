@@ -67,3 +67,48 @@ No app-level way (confirmed: no `cellGcm` API, no FIFO command, the `lv1_gpu_con
 `sys_rsx.cpp`, `cellGcmSys.cpp`, `cellVideoOut.cpp`, `ps3gpu.h`, `lv1call.h`, `marcan_lv1.txt`, `nvreg.h` (NV04 display registers), `psdevwiki_rsx.txt`, `ps3mapi_payload.h`/`wm_ps3mapi.h` (PS3MAPI lv1 poke).
 
 lv1 GPU calls: `gpu_context_attribute` = 225 (6 args: ctx, opcode, p1–p4); DISPLAY opcodes 0x100 mode, 0x101 VSync, 0x102 flip, 0x104 buffer, 0x108 VBlank. The image-in size is in **none** of these opcodes → hence the direct register approach.
+
+---
+
+## 10. Revised approach (2026-12-16): register resolved, but MMIO is payload-only
+
+Two things changed since the plan above:
+
+1. **The image-in register and its live address are resolved** (findings 2a): RSX MMIO base EA = `0x28000000000`, image-in = `0x28000600820` (head0, `+0x2000` for head1). The clear writer is `0x223C70`; the value it stores comes in as its 3rd argument (`r5`).
+2. **webMAN cannot reach that MMIO, and probing it is dangerous.** Measured: `/peek.lv1` / `/poke.lv1` address only the 256 MB main RAM; a high-EA access **hard-crashed the console** (instant power-off, PSU lockout, ~60 s mains unplug). So there is no peek/poke shortcut — the register is reachable only from code running in lv1 context.
+
+### Absolute rule: RAM only, never flash
+
+Every step here is a **temporary RAM change**, reverted by a power cycle. **Never write lv1 (or any) flash.** A bad RAM poke or a crashing payload → hard-off → unplug ~60 s → clean boot. A bad *flash* write would hard-off on **every** boot, recovery mode included — unrecoverable. The 30-second XMB auto-revert covers a bad *video mode*; it does **not** catch an lv1 code fault, so a wrong code byte = immediate hard-off (recovered only by the power cycle, which is why RAM-only is safe and flash is forbidden).
+
+### Route A — patch lv1's own writer in RAM (quick, RAM-only, risky)
+
+lv1 already writes `0x600820` every flip. Instead of a separate per-frame hook, change the **value** lv1 writes, by patching the one clear instruction in `0x223C70`:
+
+- At **`0x223C80`**: `or r29,r5,r5` = `7CBD2B78` → **`addi r29,r5,640`** = **`3BA50280`**.
+- Effect: image-in becomes lv1's own value **+640**, i.e. 1920→2560 (and 1919→2559). Using the delta 640 makes it **encoding-agnostic** — correct whether the register holds width or width−1. lv1 re-applies it every flip, so no hook is needed.
+- Poke: `/poke.lv1?223C80=3BA50280` · revert: `/poke.lv1?223C80=7CBD2B78` (or reboot).
+
+Staging, safest first — do **not** skip straight to the patch:
+
+- **P0 (read-only, low EA, safe):** `/peek.lv1?223C70` and a few words around it; compare with `LV1-FW4.93.bin`. This is a **low** address (< 256 MB), unlike the crash-causing high MMIO EA, and it answers two unknowns at zero risk: does webMAN reach lv1 **code**, and does the running lv1 match our dump?
+- **P1 (no-op write):** poke `0x223C80` back with its **current** bytes `7CBD2B78` (identical). If accepted and the console stays up, lv1 code is writable in RAM.
+- **P2 (the +640 patch):** only with the **TEE Vanced 1440p app running** (its framebuffer is 2560 wide, pitch 10240 — the XMB's is not, so don't test on the XMB). Apply `3BA50280`, watch the Elgato: if the black L-borders fill and the picture becomes full-width 2560, `0x600820` **is** the read width and real 1440p scanout works. Revert or reboot before using normal 1080p (the patch would make 1080p 2560-wide too).
+
+**Route A caveats (why it may silently fail, and why B is cleaner):**
+- **I-cache:** self-modified lv1 code may keep running the old instruction until the I-cache line is invalidated. webMAN cannot issue `icbi`, so the patch may not take (best case) or take unpredictably. This alone can make P2 a no-op.
+- **Reachability:** if the running lv1 executes code from a protected/cached copy rather than this RAM image, the poke won't take (like earlier "no-effect" pokes). P0/P1 test this.
+- **Crash:** any wrong byte in lv1 code = hard-off. RAM-only, so a power cycle recovers — but it is a real crash each time.
+
+### Route B — a loaded (not flashed) lv1/mamba payload (robust)
+
+The proper version: a payload loaded at runtime via the CFW's payload/plugin loader (mamba/Cobra), **never flashed**, that runs in lv1 context and:
+1. resolves `base = *(*(r2-0x6FE0))` = `0x28000000000` (or reads it the same way `0x223C70` does),
+2. on each VBLANK/flip (opcode `0x102`) writes `0x600820`/`0x602820` = 2560 (and `FP_TG_CONTROL 0x680848` NATIVE once), **with a proper I-cache/eieio barrier**,
+3. sits behind the existing marker-file switch, and is gone after a reboot.
+
+This avoids the I-cache and reachability problems of Route A and is the real M3. It needs the ps3dev/mamba build, so Route A/P0–P2 is the cheap way to first **confirm** `0x600820` is the width before investing in it.
+
+### Order of work
+
+P0 (safe, read-only) → P1 (no-op poke) → P2 (the +640 patch, 1440p app running) to confirm the register; then Route B for a stable per-frame version. Everything RAM-only; a reboot is the reset; flash is never touched. The content-tiling above ~154 MHz (findings 1d) is separate and only matters above ~35 Hz — 1440p30 is the clean target this unlocks.
