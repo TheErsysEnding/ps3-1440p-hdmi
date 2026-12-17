@@ -14,6 +14,7 @@
 | [HOW-TO.md](HOW-TO.md) | **Step-by-step guide:** what you need, the webMAN commands for 30, 33 and 35 Hz with the picture centered, the 1440p app test |
 | [PS3-1440P-FINDINGS.md](PS3-1440P-FINDINGS.md) | What works, what was tested and ruled out, analysis of the display chain, open questions |
 | [LV1-1440P-PAYLOAD-PLAN.md](LV1-1440P-PAYLOAD-PLAN.md) | Plan for an lv1/kernel payload that sets the read size to 2560×1440 every frame (milestones M1–M5) |
+| [FULL-CONTENT-FINDINGS.md](FULL-CONTENT-FINDINGS.md) | **Full-res content — findings & status:** the scanout source-width blocker (separate from the solved timing), why runtime pokes don't hold, the boot-cold approach, what was validated read-only, recovery, and the honest status |
 | [app/tee-vanced-1440p-test.patch](app/tee-vanced-1440p-test.patch) | App side: the TEE Vanced test build with 2560×1440 display buffers |
 
 ## Not included
